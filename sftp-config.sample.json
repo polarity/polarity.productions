@@ -1,0 +1,12 @@
+{
+  "host": "example.com",
+  "port": 22,
+  "username": "your-sftp-user",
+  "password": "your-sftp-password",
+  "remotePath": "/path/to/your/server/dispenser",
+  "exclude": [
+    "lib/src/config.php",
+    "lib/src/__config.php",
+    "uploads/**"
+  ]
+}

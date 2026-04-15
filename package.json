@@ -1,0 +1,11 @@
+{
+  "name": "app-dispenser-deploy",
+  "private": true,
+  "scripts": {
+    "deploy:sftp": "node scripts/deploy-sftp.js",
+    "deploy:sftp:dry-run": "node scripts/deploy-sftp.js --dry-run"
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
+  }
+}
