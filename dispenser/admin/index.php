@@ -895,7 +895,7 @@ foreach ($counts as $c) {
             <?php if ($shortener_enabled): ?>
                 <p class="muted" style="margin: 0;">Shortener enabled. New links will use <?= htmlspecialchars($shortener_cfg['base_url']) ?>.</p>
             <?php else: ?>
-<p class="muted" style="margin: 0;">Shortener disabled. Add the `shortener` config block in `dispenser/lib/src/config.php` to start tracking downloads via polarity.me.</p>
+<p class="muted" style="margin: 0;">Shortener disabled. Add the `shortener` config block in `dispenser/config.php` to start tracking downloads via polarity.me.</p>
             <?php endif; ?>
             <form method="post" enctype="multipart/form-data" class="stack">
                 <?php if ($edit_link): ?>

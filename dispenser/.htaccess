@@ -1,0 +1,3 @@
+<FilesMatch "^(config\.php|config\.sample\.php|__config\.php)$">
+  Require all denied
+</FilesMatch>

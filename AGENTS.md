@@ -43,8 +43,8 @@ The app is self-contained under `dispenser/`, with application logic in `dispens
   PDO bootstrap, schema application, migrations, and all DB access helpers.
 - `dispenser/lib/db/schema.sql`
   Canonical schema for users, releases, codes, sessions, YouTube members, and links.
-- `dispenser/lib/src/config.sample.php`
-  Sample configuration template. Real local config lives in `dispenser/lib/src/config.php`.
+- `dispenser/config.sample.php`
+  Sample configuration template. Real local config lives in `dispenser/config.php`.
 - `youtube-members.csv`
   Example or working CSV export used for YouTube member imports.
 
@@ -85,7 +85,7 @@ Keep that file stable when making targeted fixes. It is long, but it currently a
 
 ## Local Setup
 
-1. Copy `dispenser/lib/src/config.sample.php` to `dispenser/lib/src/config.php` if a local config is not already present.
+1. Copy `dispenser/config.sample.php` to `dispenser/config.php` if a local config is not already present.
 2. Fill in DB credentials, app secret, Patreon OAuth settings, Google OAuth settings, and admin basic auth credentials.
 3. Make sure the configured OAuth redirect URIs match the local port you plan to run.
 4. Start the app with PHP's built-in server:
@@ -101,7 +101,7 @@ php -S localhost:8000 -t dispenser
 - The database is created automatically if it does not exist yet.
 - `ensure_schema()` applies `dispenser/lib/db/schema.sql` and a few inline migrations on request startup.
 - `dispenser/diag.php` is the fastest way to confirm required PHP extensions and outbound HTTPS access.
-- Admin auth is HTTP Basic Auth using credentials from `dispenser/lib/src/config.php`.
+- Admin auth is HTTP Basic Auth using credentials from `dispenser/config.php`.
 - GitHub import in the admin panel uses public GitHub API endpoints and expects reachable network access.
 
 ## Editing Guidance
@@ -112,7 +112,7 @@ php -S localhost:8000 -t dispenser
 - Avoid suggesting Composer, frameworks, or major architectural rewrites for small changes.
 - When changing access logic, inspect both `dispenser/index.php` and `dispenser/bandcamp-codes.php` because tier comparisons are duplicated.
 - When changing persistence, update `dispenser/lib/db/schema.sql` first and then keep `ensure_schema()` migrations coherent with it.
-- Treat `dispenser/lib/src/config.php` as local environment state, not application source.
+- Treat `dispenser/config.php` as local environment state, not application source.
 
 ## Known Sharp Edges
 

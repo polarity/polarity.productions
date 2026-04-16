@@ -2,10 +2,11 @@
 // Simple PDO helper with auto DB creation and config fallback
 
 function load_config(): array {
-  $path = __DIR__ . '/config.php';
+  $configDir = dirname(__DIR__, 2);
+  $path = $configDir . '/config.php';
   if (file_exists($path)) return require $path;
   // Fallback to sample to improve first-run experience
-  return require __DIR__ . '/config.sample.php';
+  return require $configDir . '/config.sample.php';
 }
 
 /**
@@ -258,7 +259,7 @@ function create_shortlink(string $targetUrl, string $title): array {
     $shortCode,
     $targetUrl,
     $title !== '' ? $title : null,
-    'redirect',
+    'download',
     date('Y-m-d H:i:s'),
   ]);
 

@@ -5,8 +5,8 @@
   "password": "your-sftp-password",
   "remotePath": "/path/to/your/server/dispenser",
   "exclude": [
-    "lib/src/config.php",
-    "lib/src/__config.php",
+    "config.php",
+    "__config.php",
     "uploads/**"
   ]
 }

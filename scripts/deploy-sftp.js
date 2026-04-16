@@ -13,7 +13,8 @@ const SFTP_CONFIG_PATH = path.join(ROOT, 'sftp-config.json')
 const isDryRun = process.argv.slice(2).includes('--dry-run')
 
 const DEFAULT_EXCLUDES = [
-  'lib/src/config.php',
+  'config.php',
+  '__config.php',
   'uploads/**'
 ]
 

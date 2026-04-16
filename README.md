@@ -21,14 +21,14 @@ app.dispenser/
 |  |- callback.php
 |  |- callback_google.php
 |  |- admin/index.php
-|  `- assets/styles.css
-|  |- lib/
+|  |- assets/styles.css
+|  |- config.sample.php
+|  `- lib/
 |  |  |- db/schema.sql
 |  |  `- src/
 |  |     |- auth.php
 |  |     |- auth_google.php
-|  |     |- db.php
-|  |     `- config.sample.php
+|  |     `- db.php
 `- AGENTS.md
 ```
 
@@ -40,7 +40,7 @@ app.dispenser/
 
 ## Local Setup
 
-1. Copy `dispenser/lib/src/config.sample.php` to `dispenser/lib/src/config.php`.
+1. Copy `dispenser/config.sample.php` to `dispenser/config.php`.
 2. Fill in:
    - database credentials
    - `app_secret`
@@ -73,5 +73,5 @@ The script uploads only the contents of [dispenser/](dispenser/), so the local [
 
 - The app auto-creates the configured database and applies `dispenser/lib/db/schema.sql` on startup.
 - `dispenser/diag.php` can help verify PHP extensions, HTTPS access, and basic config state.
-- The admin panel lives at `/admin/` and is protected with HTTP Basic Auth from `dispenser/lib/src/config.php`.
+- The admin panel lives at `/admin/` and is protected with HTTP Basic Auth from `dispenser/config.php`.
 - The current UI styling already has an established dark green visual direction; future UI changes should preserve that rather than redesign it.

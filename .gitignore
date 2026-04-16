@@ -1,5 +1,5 @@
 # Environment
-dispenser/lib/src/config.php
+dispenser/config.php
 dispenser/uploads/link-images/*
 !dispenser/uploads/link-images/.gitkeep
 sftp-config.json

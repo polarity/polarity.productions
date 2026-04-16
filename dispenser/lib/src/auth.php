@@ -2,16 +2,17 @@
 
 /**
  * Minimal session + Patreon OAuth placeholders
- * Loads config.php or falls back to config.sample.php
+ * Loads root config.php or falls back to root config.sample.php
  * @return array The application configuration.
  */
 function app_config(): array {
   static $c = null; if ($c) return $c;
-  $path = __DIR__ . '/config.php';
+  $configDir = dirname(__DIR__, 2);
+  $path = $configDir . '/config.php';
   if (file_exists($path)) {
     $c = require $path;
   } else {
-    $c = require __DIR__ . '/config.sample.php';
+    $c = require $configDir . '/config.sample.php';
   }
   return $c;
 }
