@@ -224,6 +224,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
                 if (typeof options.restoreScrollY === 'number') {
                     restoreScrollPosition(options.restoreScrollY);
+                } else if (options.scrollToTop) {
+                    restoreScrollPosition(0);
                 }
             })
             .catch(error => {
@@ -363,7 +365,9 @@ document.addEventListener('DOMContentLoaded', function() {
         if (detailLink && appContent.contains(detailLink)) {
             e.preventDefault();
             saveListState(window.location.href, window.scrollY);
-            loadUrl(detailLink.href, 'detail', true);
+            loadUrl(detailLink.href, 'detail', true, {
+                scrollToTop: true
+            });
             return;
         }
 
@@ -414,7 +418,8 @@ document.addEventListener('DOMContentLoaded', function() {
         const state = normalizeListState(e.state && e.state.linksListState);
         loadUrl(url, isDetail ? 'detail' : 'links', false, {
             historyState: e.state || {},
-            restoreScrollY: !isDetail && state ? state.scrollY : undefined
+            restoreScrollY: !isDetail && state ? state.scrollY : undefined,
+            scrollToTop: isDetail
         });
     });
 
