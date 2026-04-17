@@ -23,7 +23,7 @@ $shortener_enabled = shortener_is_enabled();
 $github_files = [];
 $github_repo = '';
 $github_path = '';
-$link_categories = ['Link', 'Course', 'Project', 'Preset', 'Samples', 'Video'];
+$link_categories = ['Link', 'Course', 'Project', 'Preset', 'Samples', 'Scripts', 'Video'];
 $link_required_tiers = ['Free', 'Basic Support', 'Polarity Squad', 'Premium', 'Gold', 'Gold Club'];
 
 function normalize_admin_url(string $value, bool $required = false): ?string {

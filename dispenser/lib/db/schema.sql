@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS `links` (
   `youtube_url` varchar(2048) DEFAULT NULL,
   `patreon_post_url` varchar(2048) DEFAULT NULL,
   `blog_post_url` varchar(2048) DEFAULT NULL,
-  `category` enum('Link','Course','Project','Preset','Samples','Video') NOT NULL DEFAULT 'Link',
+  `category` enum('Link','Course','Project','Preset','Samples','Scripts','Video') NOT NULL DEFAULT 'Link',
   `required_tier` varchar(255) NOT NULL,
   `release_id` int(11) DEFAULT NULL,
   `content_date` date DEFAULT NULL,
