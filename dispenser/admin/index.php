@@ -100,6 +100,36 @@ function normalize_release_id($value): ?int {
     return (int)$id;
 }
 
+function admin_link_return_params(array $source): array {
+    $params = ['tab' => 'links'];
+
+    $search = trim(substr((string)($source['return_link_q'] ?? ''), 0, 120));
+    if ($search !== '') {
+        $params['link_q'] = $search;
+    }
+
+    $tag = trim(substr((string)($source['return_link_tag'] ?? ''), 0, 120));
+    if ($tag !== '') {
+        $params['link_tag'] = $tag;
+    }
+
+    $sort = (string)($source['return_link_sort'] ?? 'content_desc');
+    if (in_array($sort, ['content_desc', 'content_asc', 'entry_desc', 'entry_asc'], true)) {
+        $params['link_sort'] = $sort;
+    }
+
+    return $params;
+}
+
+function admin_link_redirect_url(string $notice, ?string $short_url = null): string {
+    $params = admin_link_return_params($_POST);
+    $params['link_notice'] = $notice;
+    if ($short_url !== null && $short_url !== '') {
+        $params['short_url'] = $short_url;
+    }
+    return '?' . http_build_query($params);
+}
+
 function normalize_github_repo(string $value): string {
     $value = trim($value);
     if (!preg_match('/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/', $value)) {
@@ -472,11 +502,7 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                     if ($delete_existing_image_after_save) {
                         delete_link_image_files($existing_link);
                     }
-                    $location = "?tab=links&link_notice=" . urlencode("Link updated successfully." . $blog_match_notice);
-                    if (!empty($short_meta['short_url'])) {
-                        $location .= "&short_url=" . urlencode($short_meta['short_url']);
-                    }
-                    header("Location: $location");
+                    header('Location: ' . admin_link_redirect_url('Link updated successfully.' . $blog_match_notice, $short_meta['short_url'] ?? null));
                     exit;
                 }
 
@@ -505,8 +531,8 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
             $created = create_link($title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name']);
             if ($created) {
                 sync_link_tags((int)$created, $tag_names);
-                $msg = "Link created successfully." . $blog_match_notice;
-                $flash_short_url = $short_meta['short_url'] ?? null;
+                header('Location: ' . admin_link_redirect_url('Link created successfully.' . $blog_match_notice, $short_meta['short_url'] ?? null));
+                exit;
             } else {
                 if ($shortener_enabled && !empty($short_meta['shortlink_id'])) {
                     try { delete_shortlink((int)$short_meta['shortlink_id']); } catch (Throwable $cleanupError) {}
@@ -684,12 +710,58 @@ $admin_link_tag = is_string($admin_link_tag_raw) ? trim(substr($admin_link_tag_r
 $all_tags = get_all_tags();
 $admin_links = get_admin_links($admin_link_search, $admin_link_sort, $admin_link_tag);
 
-$edit_link = null;
-$edit_link_tags = [];
+$initial_edit_link_id = null;
+$admin_link_editor_links = [];
+foreach ($admin_links as $link) {
+    $tag_names = !empty($link['tag_names']) ? explode(', ', (string)$link['tag_names']) : [];
+    $admin_link_editor_links[(string)$link['id']] = [
+        'id' => (int)$link['id'],
+        'title' => (string)($link['title'] ?? ''),
+        'description' => (string)($link['description'] ?? ''),
+        'url' => (string)($link['url'] ?? ''),
+        'youtube_url' => (string)($link['youtube_url'] ?? ''),
+        'patreon_post_url' => (string)($link['patreon_post_url'] ?? ''),
+        'blog_post_url' => (string)($link['blog_post_url'] ?? ''),
+        'content_date' => (string)($link['content_date'] ?? ''),
+        'category' => (string)($link['category'] ?? 'Project'),
+        'required_tier' => (string)($link['required_tier'] ?? 'Gold'),
+        'release_id' => $link['release_id'] !== null ? (int)$link['release_id'] : '',
+        'short_url' => (string)($link['short_url'] ?? ''),
+        'short_code' => (string)($link['short_code'] ?? ''),
+        'image_thumb_path' => (string)($link['image_thumb_path'] ?? ''),
+        'image_original_name' => (string)($link['image_original_name'] ?? ''),
+        'public_path' => public_link_path($link),
+        'tags' => $tag_names,
+    ];
+}
 if (isset($_GET['edit_link_id'])) {
-    $edit_link = get_link_by_id((int)$_GET['edit_link_id']);
-    if ($edit_link) {
-        $edit_link_tags = get_link_tag_names((int)$edit_link['id']);
+    $requested_edit_link_id = filter_var($_GET['edit_link_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if ($requested_edit_link_id) {
+        $initial_edit_link_id = (int)$requested_edit_link_id;
+        if (!isset($admin_link_editor_links[(string)$initial_edit_link_id])) {
+            $edit_link = get_link_by_id($initial_edit_link_id);
+            if ($edit_link) {
+                $admin_link_editor_links[(string)$edit_link['id']] = [
+                    'id' => (int)$edit_link['id'],
+                    'title' => (string)($edit_link['title'] ?? ''),
+                    'description' => (string)($edit_link['description'] ?? ''),
+                    'url' => (string)($edit_link['url'] ?? ''),
+                    'youtube_url' => (string)($edit_link['youtube_url'] ?? ''),
+                    'patreon_post_url' => (string)($edit_link['patreon_post_url'] ?? ''),
+                    'blog_post_url' => (string)($edit_link['blog_post_url'] ?? ''),
+                    'content_date' => (string)($edit_link['content_date'] ?? ''),
+                    'category' => (string)($edit_link['category'] ?? 'Project'),
+                    'required_tier' => (string)($edit_link['required_tier'] ?? 'Gold'),
+                    'release_id' => $edit_link['release_id'] !== null ? (int)$edit_link['release_id'] : '',
+                    'short_url' => (string)($edit_link['short_url'] ?? ''),
+                    'short_code' => (string)($edit_link['short_code'] ?? ''),
+                    'image_thumb_path' => (string)($edit_link['image_thumb_path'] ?? ''),
+                    'image_original_name' => (string)($edit_link['image_original_name'] ?? ''),
+                    'public_path' => public_link_path($edit_link),
+                    'tags' => get_link_tag_names((int)$edit_link['id']),
+                ];
+            }
+        }
     }
     $active_tab = 'links';
 }
@@ -762,7 +834,21 @@ foreach ($counts as $c) {
     .admin-date-cell{white-space:nowrap}
     .tag-chip{display:inline-block;margin:0 4px 4px 0;padding:2px 7px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:.82rem}
     .admin-actions{display:flex;gap:6px;align-items:center}
+    .admin-link-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--spacing);flex-wrap:wrap}
+    .admin-link-toolbar h2{margin-bottom:0}
     .stack > * + * { margin-top: var(--spacing); }
+    body.admin-modal-open{overflow:hidden}
+    .admin-modal[hidden]{display:none}
+    .admin-modal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:var(--spacing)}
+    .admin-modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.76)}
+    .admin-modal-dialog{position:relative;z-index:1;width:min(760px,100%);max-height:calc(100vh - 32px);display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 18px 60px rgba(0,0,0,.48);overflow:hidden}
+    .admin-modal-header{display:flex;align-items:center;justify-content:space-between;gap:var(--spacing);padding:16px 18px;border-bottom:1px solid var(--border)}
+    .admin-modal-header h2{margin:0}
+    .admin-modal-close{width:36px;height:36px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:24px;line-height:1;cursor:pointer}
+    .admin-modal-close:hover,.admin-modal-close:focus{border-color:var(--accent);color:var(--accent)}
+    .admin-modal-body{overflow:auto;padding:18px}
+    .admin-form-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:sticky;bottom:-18px;margin:0 -18px -18px;padding:14px 18px;background:linear-gradient(180deg,rgba(21,24,34,.92),var(--panel));border-top:1px solid var(--border)}
+    .admin-secondary-button{background:var(--muted);color:#101219}
     
     /* Tabs */
     .tab-nav { display:flex; gap: var(--spacing); border-bottom:1px solid var(--border); padding-bottom: var(--spacing); margin-bottom: var(--spacing); }
@@ -891,138 +977,13 @@ foreach ($counts as $c) {
   <div id="links" class="tab-content <?= $active_tab === 'links' ? 'active' : '' ?>">
     <div class="stack admin-links-layout">
         <section class="panel stack">
-            <h2><?= $edit_link ? 'Edit Link' : 'Create New Link' ?></h2>
-            <?php if ($shortener_enabled): ?>
-                <p class="muted" style="margin: 0;">Shortener enabled. New links will use <?= htmlspecialchars($shortener_cfg['base_url']) ?>.</p>
-            <?php else: ?>
-<p class="muted" style="margin: 0;">Shortener disabled. Add the `shortener` config block in `dispenser/config.php` to start tracking downloads via polarity.me.</p>
-            <?php endif; ?>
-            <form method="post" enctype="multipart/form-data" class="stack">
-                <?php if ($edit_link): ?>
-                    <input type="hidden" name="link_id" value="<?= $edit_link['id'] ?>">
-                <?php endif; ?>
+            <div class="admin-link-toolbar">
                 <div>
-                    <label for="new_link_title">Title</label>
-                    <input id="new_link_title" name="new_link_title" type="text" value="<?= htmlspecialchars($edit_link['title'] ?? '') ?>" required>
+                    <h2>Existing Links</h2>
+                    <p class="muted" style="margin: 6px 0 0;"><?= count($admin_links) ?> link<?= count($admin_links) === 1 ? '' : 's' ?> shown.</p>
                 </div>
-                <div>
-                    <label for="new_link_desc">Description</label>
-                    <textarea id="new_link_desc" name="new_link_desc"><?= htmlspecialchars($edit_link['description'] ?? '') ?></textarea>
-                    <p class="field-help">Supports simple markdown: # Heading, ## Heading, **bold**, [text](https://example.com), and - bullet.</p>
-                </div>
-                <div>
-                    <label for="new_link_url">URL</label>
-                    <input id="new_link_url" name="new_link_url" type="url" value="<?= htmlspecialchars($edit_link['url'] ?? '') ?>" required>
-                </div>
-                <div>
-                    <label>Short Link Status</label>
-                    <?php if (!$shortener_enabled): ?>
-                        <input type="text" value="Disabled in config" readonly>
-                        <p class="muted" style="margin: 8px 0 0;">Enable the shortener config to create tracked polarity.me URLs.</p>
-                    <?php elseif (!empty($edit_link['short_url'])): ?>
-                        <input type="text" value="<?= htmlspecialchars($edit_link['short_url']) ?>" readonly>
-                        <p class="muted" style="margin: 8px 0 0;">This link is already tracked. Saving will keep the same short code and sync the target URL.</p>
-                    <?php elseif ($edit_link): ?>
-                        <input type="text" value="No short link yet" readonly>
-                        <p class="muted" style="margin: 8px 0 0;">This is a legacy link. Saving it will create and attach a new short link.</p>
-                    <?php else: ?>
-                        <input type="text" value="Will be created on save" readonly>
-                        <p class="muted" style="margin: 8px 0 0;">A tracked short link will be generated when you create this link.</p>
-                    <?php endif; ?>
-                </div>
-                <?php if ($edit_link && !empty($edit_link['slug'])): ?>
-                <div>
-                    <label>Public Page</label>
-                    <input type="text" value="<?= htmlspecialchars('../' . public_link_path($edit_link)) ?>" readonly>
-                    <p class="muted" style="margin: 8px 0 0;">
-                        <a href="../<?= htmlspecialchars(public_link_path($edit_link)) ?>" target="_blank" rel="noopener noreferrer">Open public page</a>
-                    </p>
-                </div>
-                <?php endif; ?>
-                <div>
-                    <label for="new_link_youtube_url">YouTube URL (Optional)</label>
-                    <input id="new_link_youtube_url" name="new_link_youtube_url" type="url" value="<?= htmlspecialchars($edit_link['youtube_url'] ?? '') ?>">
-                </div>
-                <div>
-                    <label for="new_link_image">Image Override (Optional)</label>
-                    <input id="new_link_image" name="new_link_image" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-                    <p class="muted" style="margin: 8px 0 0;">Images are cropped to 16:9 and override the YouTube preview image.</p>
-                    <?php if (!empty($edit_link['image_thumb_path'])): ?>
-                        <div class="link-image-preview">
-                            <img src="../<?= htmlspecialchars($edit_link['image_thumb_path']) ?>" alt="">
-                        </div>
-                        <label class="checkbox-label">
-                            <input type="checkbox" name="remove_link_image" value="1">
-                            Remove current image
-                        </label>
-                    <?php endif; ?>
-                </div>
-                <div>
-                    <label for="new_link_patreon_url">Patreon Post URL (Optional)</label>
-                    <input id="new_link_patreon_url" name="new_link_patreon_url" type="url" value="<?= htmlspecialchars($edit_link['patreon_post_url'] ?? '') ?>">
-                </div>
-                <div>
-                    <label for="new_link_blog_url">Blog Post URL (Optional)</label>
-                    <input id="new_link_blog_url" name="new_link_blog_url" type="url" value="<?= htmlspecialchars($edit_link['blog_post_url'] ?? '') ?>">
-                    <p class="field-help">Leave empty to auto-match from YouTube or Patreon when saving.</p>
-                </div>
-                <div>
-                    <label for="new_link_date">Content Date (Optional)</label>
-                    <input id="new_link_date" name="new_link_date" type="date" value="<?= htmlspecialchars($edit_link['content_date'] ?? '') ?>">
-                </div>
-                <div>
-                    <label for="new_link_category">Category</label>
-                    <select id="new_link_category" name="new_link_category" required>
-                        <?php 
-                        $current_cat = $edit_link['category'] ?? 'Project';
-                        foreach ($link_categories as $cat) {
-                            $sel = $cat === $current_cat ? 'selected' : '';
-                            echo "<option value=\"$cat\" $sel>$cat</option>";
-                        }
-                        ?>
-                    </select>
-                </div>
-                <div>
-                    <label for="new_link_tags">Tags</label>
-                    <input id="new_link_tags" name="new_link_tags" type="text" list="existing_link_tags" placeholder="compressor, reverb, ableton live" value="<?= htmlspecialchars(implode(', ', $edit_link_tags)) ?>">
-                    <datalist id="existing_link_tags">
-                        <?php foreach ($all_tags as $tag): ?>
-                            <option value="<?= htmlspecialchars($tag['name']) ?>"></option>
-                        <?php endforeach; ?>
-                    </datalist>
-                    <p class="field-help">Use commas to group links by reusable admin tags. Start typing an existing tag to reuse it.</p>
-                </div>
-                <div>
-                    <label for="new_link_tier">Required Tier</label>
-                    <select id="new_link_tier" name="new_link_tier" required>
-                        <?php
-                        $current_tier = $edit_link['required_tier'] ?? 'Gold';
-                        foreach ($link_required_tiers as $tier) {
-                            $sel = strcasecmp((string)$current_tier, $tier) === 0 ? 'selected' : '';
-                            echo '<option value="' . htmlspecialchars($tier) . '" ' . $sel . '>' . htmlspecialchars($tier) . '</option>';
-                        }
-                        ?>
-                    </select>
-                </div>
-                <div>
-                    <label for="link_release_id">Optional: Link to Release</label>
-                    <select id="link_release_id" name="link_release_id">
-                      <option value="">-- None --</option>
-                      <?php foreach ($releases as $release): ?>
-                        <option value="<?= $release['id'] ?>" <?= ($edit_link['release_id'] ?? null) == $release['id'] ? 'selected' : '' ?>><?= htmlspecialchars($release['name']) ?></option>
-                      <?php endforeach; ?>
-                    </select>
-                </div>
-                <div>
-                    <button class="btn" type="submit"><?= $edit_link ? 'Update Link' : 'Create Link' ?></button>
-                    <?php if ($edit_link): ?>
-                        <a href="?tab=links" class="btn" style="background: var(--muted); margin-left: 10px; text-decoration: none;">Cancel</a>
-                    <?php endif; ?>
-                </div>
-            </form>
-        </section>
-        <section class="panel stack">
-            <h2>Existing Links</h2>
+                <button class="btn" type="button" data-open-link-editor="create">New Link</button>
+            </div>
             <p class="muted" style="margin: 0;">Deleting a dispenser link does not revoke its existing short URL. The shortener keeps click history for analytics.</p>
             <form method="post" style="margin: 0;">
                 <button class="btn small" type="submit" name="match_blog_posts" value="1">Match Blog Posts</button>
@@ -1059,7 +1020,6 @@ foreach ($counts as $c) {
                     <?php endif; ?>
                 </div>
             </form>
-            <p class="muted" style="margin: 0;"><?= count($admin_links) ?> link<?= count($admin_links) === 1 ? '' : 's' ?> shown.</p>
             <div class="admin-table-wrapper">
                 <table class="admin-table">
                     <thead><tr><th>Title</th><th>Category</th><th>Tags</th><th>Tier</th><th>Content Date</th><th>Entry Date</th><th>Public Page</th><th>Blog</th><th>Short URL</th><th>Actions</th></tr></thead>
@@ -1111,9 +1071,12 @@ foreach ($counts as $c) {
                                             'link_sort' => $admin_link_sort,
                                         ];
                                     ?>
-                                    <a href="?<?= htmlspecialchars(http_build_query($edit_params)) ?>" class="btn small warn">Edit</a>
+                                    <a href="?<?= htmlspecialchars(http_build_query($edit_params)) ?>" class="btn small warn" data-open-link-editor="edit" data-link-id="<?= (int)$link['id'] ?>">Edit</a>
                                     <form method="post" style="display:inline; margin:0;">
                                         <input type="hidden" name="delete_link_id" value="<?= $link['id'] ?>">
+                                        <input type="hidden" name="return_link_q" value="<?= htmlspecialchars($admin_link_search) ?>">
+                                        <input type="hidden" name="return_link_tag" value="<?= htmlspecialchars($admin_link_tag) ?>">
+                                        <input type="hidden" name="return_link_sort" value="<?= htmlspecialchars($admin_link_sort) ?>">
                                         <button type="submit" class="btn small danger">Delete</button>
                                     </form>
                                     </div>
@@ -1126,6 +1089,122 @@ foreach ($counts as $c) {
             </div>
         </section>
     </div>
+    <div class="admin-modal" id="linkEditorModal" role="dialog" aria-modal="true" aria-labelledby="linkEditorTitle" hidden>
+        <div class="admin-modal-backdrop" data-close-link-editor></div>
+        <div class="admin-modal-dialog">
+            <div class="admin-modal-header">
+                <h2 id="linkEditorTitle">Create Link</h2>
+                <button class="admin-modal-close" type="button" data-close-link-editor aria-label="Close link editor">&times;</button>
+            </div>
+            <div class="admin-modal-body">
+                <form id="linkEditorForm" method="post" enctype="multipart/form-data" class="stack">
+                    <input type="hidden" id="editor_link_id" name="link_id" value="">
+                    <input type="hidden" name="return_link_q" value="<?= htmlspecialchars($admin_link_search) ?>">
+                    <input type="hidden" name="return_link_tag" value="<?= htmlspecialchars($admin_link_tag) ?>">
+                    <input type="hidden" name="return_link_sort" value="<?= htmlspecialchars($admin_link_sort) ?>">
+                    <?php if ($shortener_enabled): ?>
+                        <p class="muted" style="margin: 0;">Shortener enabled. New links will use <?= htmlspecialchars($shortener_cfg['base_url']) ?>.</p>
+                    <?php else: ?>
+                        <p class="muted" style="margin: 0;">Shortener disabled. Add the `shortener` config block in `dispenser/config.php` to start tracking downloads via polarity.me.</p>
+                    <?php endif; ?>
+                    <div>
+                        <label for="new_link_title">Title</label>
+                        <input id="new_link_title" name="new_link_title" type="text" required>
+                    </div>
+                    <div>
+                        <label for="new_link_desc">Description</label>
+                        <textarea id="new_link_desc" name="new_link_desc"></textarea>
+                        <p class="field-help">Supports simple markdown: # Heading, ## Heading, **bold**, [text](https://example.com), and - bullet.</p>
+                    </div>
+                    <div>
+                        <label for="new_link_url">URL</label>
+                        <input id="new_link_url" name="new_link_url" type="url" required>
+                    </div>
+                    <div>
+                        <label for="link_short_status">Short Link Status</label>
+                        <input id="link_short_status" type="text" value="" readonly>
+                        <p class="muted" id="link_short_status_help" style="margin: 8px 0 0;"></p>
+                    </div>
+                    <div id="link_public_page_field" hidden>
+                        <label for="link_public_page">Public Page</label>
+                        <input id="link_public_page" type="text" value="" readonly>
+                        <p class="muted" style="margin: 8px 0 0;">
+                            <a id="link_public_page_anchor" href="#" target="_blank" rel="noopener noreferrer">Open public page</a>
+                        </p>
+                    </div>
+                    <div>
+                        <label for="new_link_youtube_url">YouTube URL (Optional)</label>
+                        <input id="new_link_youtube_url" name="new_link_youtube_url" type="url">
+                    </div>
+                    <div>
+                        <label for="new_link_image">Image Override (Optional)</label>
+                        <input id="new_link_image" name="new_link_image" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                        <p class="muted" style="margin: 8px 0 0;">Images are cropped to 16:9 and override the YouTube preview image.</p>
+                        <div class="link-image-preview" id="link_image_preview" hidden>
+                            <img id="link_image_preview_img" src="" alt="">
+                        </div>
+                        <label class="checkbox-label" id="remove_link_image_label" hidden>
+                            <input id="remove_link_image" type="checkbox" name="remove_link_image" value="1">
+                            Remove current image
+                        </label>
+                    </div>
+                    <div>
+                        <label for="new_link_patreon_url">Patreon Post URL (Optional)</label>
+                        <input id="new_link_patreon_url" name="new_link_patreon_url" type="url">
+                    </div>
+                    <div>
+                        <label for="new_link_blog_url">Blog Post URL (Optional)</label>
+                        <input id="new_link_blog_url" name="new_link_blog_url" type="url">
+                        <p class="field-help">Leave empty to auto-match from YouTube or Patreon when saving.</p>
+                    </div>
+                    <div>
+                        <label for="new_link_date">Content Date (Optional)</label>
+                        <input id="new_link_date" name="new_link_date" type="date">
+                    </div>
+                    <div>
+                        <label for="new_link_category">Category</label>
+                        <select id="new_link_category" name="new_link_category" required>
+                            <?php foreach ($link_categories as $cat): ?>
+                                <option value="<?= htmlspecialchars($cat) ?>" <?= $cat === 'Project' ? 'selected' : '' ?>><?= htmlspecialchars($cat) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="new_link_tags">Tags</label>
+                        <input id="new_link_tags" name="new_link_tags" type="text" list="existing_link_tags" placeholder="compressor, reverb, ableton live">
+                        <datalist id="existing_link_tags">
+                            <?php foreach ($all_tags as $tag): ?>
+                                <option value="<?= htmlspecialchars($tag['name']) ?>"></option>
+                            <?php endforeach; ?>
+                        </datalist>
+                        <p class="field-help">Use commas to group links by reusable admin tags. Start typing an existing tag to reuse it.</p>
+                    </div>
+                    <div>
+                        <label for="new_link_tier">Required Tier</label>
+                        <select id="new_link_tier" name="new_link_tier" required>
+                            <?php foreach ($link_required_tiers as $tier): ?>
+                                <option value="<?= htmlspecialchars($tier) ?>" <?= $tier === 'Gold' ? 'selected' : '' ?>><?= htmlspecialchars($tier) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="link_release_id">Optional: Link to Release</label>
+                        <select id="link_release_id" name="link_release_id">
+                            <option value="">-- None --</option>
+                            <?php foreach ($releases as $release): ?>
+                                <option value="<?= $release['id'] ?>"><?= htmlspecialchars($release['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="admin-form-actions">
+                        <button class="btn" id="linkEditorSubmit" type="submit">Create Link</button>
+                        <button class="btn admin-secondary-button" type="button" data-close-link-editor>Close</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <script type="application/json" id="adminLinkEditorData"><?= json_encode($admin_link_editor_links, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?></script>
   </div>
 
   <!-- GITHUB IMPORT TAB -->
@@ -1253,6 +1332,147 @@ function openTab(tabName) {
     url.searchParams.set('tab', tabName);
     window.history.pushState({}, '', url);
 }
+
+(function initLinkEditor() {
+    const dataNode = document.getElementById('adminLinkEditorData');
+    const modal = document.getElementById('linkEditorModal');
+    const form = document.getElementById('linkEditorForm');
+    if (!dataNode || !modal || !form) return;
+
+    const links = JSON.parse(dataNode.textContent || '{}');
+    const shortenerEnabled = <?= $shortener_enabled ? 'true' : 'false' ?>;
+    const initialEditLinkId = <?= $initial_edit_link_id !== null ? (int)$initial_edit_link_id : 'null' ?>;
+    const modalTitle = document.getElementById('linkEditorTitle');
+    const submitButton = document.getElementById('linkEditorSubmit');
+    const linkIdField = document.getElementById('editor_link_id');
+    const shortStatus = document.getElementById('link_short_status');
+    const shortStatusHelp = document.getElementById('link_short_status_help');
+    const publicField = document.getElementById('link_public_page_field');
+    const publicInput = document.getElementById('link_public_page');
+    const publicAnchor = document.getElementById('link_public_page_anchor');
+    const imagePreview = document.getElementById('link_image_preview');
+    const imagePreviewImg = document.getElementById('link_image_preview_img');
+    const removeImageLabel = document.getElementById('remove_link_image_label');
+    const removeImage = document.getElementById('remove_link_image');
+
+    function getField(id) {
+        return document.getElementById(id);
+    }
+
+    function setValue(id, value) {
+        const field = getField(id);
+        if (field) field.value = value || '';
+    }
+
+    function setShortStatus(mode, link) {
+        if (!shortStatus || !shortStatusHelp) return;
+
+        if (!shortenerEnabled) {
+            shortStatus.value = 'Disabled in config';
+            shortStatusHelp.textContent = 'Enable the shortener config to create tracked polarity.me URLs.';
+        } else if (mode === 'edit' && link && link.short_url) {
+            shortStatus.value = link.short_url;
+            shortStatusHelp.textContent = 'This link is already tracked. Saving will keep the same short code and sync the target URL.';
+        } else if (mode === 'edit') {
+            shortStatus.value = 'No short link yet';
+            shortStatusHelp.textContent = 'This is a legacy link. Saving it will create and attach a new short link.';
+        } else {
+            shortStatus.value = 'Will be created on save';
+            shortStatusHelp.textContent = 'A tracked short link will be generated when you create this link.';
+        }
+    }
+
+    function setPublicPage(link) {
+        if (!publicField || !publicInput || !publicAnchor) return;
+
+        if (link && link.public_path) {
+            const path = '../' + link.public_path;
+            publicInput.value = path;
+            publicAnchor.href = path;
+            publicField.hidden = false;
+        } else {
+            publicInput.value = '';
+            publicAnchor.href = '#';
+            publicField.hidden = true;
+        }
+    }
+
+    function setImagePreview(link) {
+        const thumbPath = link && link.image_thumb_path ? link.image_thumb_path : '';
+        if (imagePreview && imagePreviewImg) {
+            imagePreview.hidden = thumbPath === '';
+            imagePreviewImg.src = thumbPath ? '../' + thumbPath : '';
+        }
+        if (removeImageLabel) removeImageLabel.hidden = thumbPath === '';
+        if (removeImage) removeImage.checked = false;
+    }
+
+    function openEditor(mode, id) {
+        const link = mode === 'edit' ? links[String(id)] : null;
+        if (mode === 'edit' && !link) return false;
+
+        form.reset();
+        if (linkIdField) linkIdField.value = link ? link.id : '';
+        if (modalTitle) modalTitle.textContent = link ? 'Edit Link' : 'Create Link';
+        if (submitButton) submitButton.textContent = link ? 'Update Link' : 'Create Link';
+
+        setValue('new_link_title', link ? link.title : '');
+        setValue('new_link_desc', link ? link.description : '');
+        setValue('new_link_url', link ? link.url : '');
+        setValue('new_link_youtube_url', link ? link.youtube_url : '');
+        setValue('new_link_patreon_url', link ? link.patreon_post_url : '');
+        setValue('new_link_blog_url', link ? link.blog_post_url : '');
+        setValue('new_link_date', link ? link.content_date : '');
+        setValue('new_link_category', link ? link.category : 'Project');
+        setValue('new_link_tags', link && Array.isArray(link.tags) ? link.tags.join(', ') : '');
+        setValue('new_link_tier', link ? link.required_tier : 'Gold');
+        setValue('link_release_id', link ? link.release_id : '');
+        setShortStatus(mode, link);
+        setPublicPage(link);
+        setImagePreview(link);
+
+        modal.hidden = false;
+        document.body.classList.add('admin-modal-open');
+        const titleField = getField('new_link_title');
+        if (titleField) titleField.focus();
+        return true;
+    }
+
+    function closeEditor() {
+        modal.hidden = true;
+        document.body.classList.remove('admin-modal-open');
+
+        const url = new URL(window.location);
+        if (url.searchParams.has('edit_link_id')) {
+            url.searchParams.delete('edit_link_id');
+            window.history.replaceState({}, '', url);
+        }
+    }
+
+    document.querySelectorAll('[data-open-link-editor]').forEach((trigger) => {
+        trigger.addEventListener('click', (event) => {
+            const mode = trigger.getAttribute('data-open-link-editor');
+            const id = trigger.getAttribute('data-link-id');
+            if (openEditor(mode, id)) {
+                event.preventDefault();
+            }
+        });
+    });
+
+    document.querySelectorAll('[data-close-link-editor]').forEach((trigger) => {
+        trigger.addEventListener('click', closeEditor);
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !modal.hidden) {
+            closeEditor();
+        }
+    });
+
+    if (initialEditLinkId) {
+        openEditor('edit', initialEditLinkId);
+    }
+})();
 </script>
 </body>
 </html>
