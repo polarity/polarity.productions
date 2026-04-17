@@ -4,6 +4,8 @@ dispenser/uploads/link-images/*
 !dispenser/uploads/link-images/.gitkeep
 sftp-config.json
 .sftp-manifest.json
+scripts/*.csv
+
 node_modules/
 
 # OS
