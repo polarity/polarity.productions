@@ -592,10 +592,12 @@ function get_all_tags(): array {
     return $pdo->query('SELECT id, name, slug FROM tags ORDER BY name')->fetchAll();
 }
 
-function get_admin_links(string $search = '', string $sort = 'content_desc', string $tag_slug = ''): array {
+function get_admin_links(string $search = '', string $sort = 'content_desc', string $tag_slug = '', string $category = '', string $tier = ''): array {
     $pdo = get_pdo();
     $search = trim(substr($search, 0, 120));
     $tag_slug = trim(substr($tag_slug, 0, 120));
+    $category = trim(substr($category, 0, 120));
+    $tier = trim(substr($tier, 0, 120));
 
     $where = [];
     $params = [];
@@ -632,6 +634,16 @@ function get_admin_links(string $search = '', string $sort = 'content_desc', str
             WHERE flt.link_id = l.id AND ft.slug = ?
         )";
         $params[] = $tag_slug;
+    }
+
+    if ($category !== '') {
+        $where[] = "l.category = ?";
+        $params[] = $category;
+    }
+
+    if ($tier !== '') {
+        $where[] = "l.required_tier = ?";
+        $params[] = $tier;
     }
 
     $orderOptions = [

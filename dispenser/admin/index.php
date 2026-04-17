@@ -113,6 +113,16 @@ function admin_link_return_params(array $source): array {
         $params['link_tag'] = $tag;
     }
 
+    $category = trim(substr((string)($source['return_link_category'] ?? ''), 0, 120));
+    if ($category !== '') {
+        $params['link_category'] = $category;
+    }
+
+    $tier = trim(substr((string)($source['return_link_tier'] ?? ''), 0, 120));
+    if ($tier !== '') {
+        $params['link_tier'] = $tier;
+    }
+
     $sort = (string)($source['return_link_sort'] ?? 'content_desc');
     if (in_array($sort, ['content_desc', 'content_asc', 'entry_desc', 'entry_asc'], true)) {
         $params['link_sort'] = $sort;
@@ -779,8 +789,16 @@ $admin_link_sort = is_string($admin_link_sort_raw) && in_array($admin_link_sort_
     : 'content_desc';
 $admin_link_tag_raw = $_GET['link_tag'] ?? '';
 $admin_link_tag = is_string($admin_link_tag_raw) ? trim(substr($admin_link_tag_raw, 0, 120)) : '';
+$admin_link_category_raw = $_GET['link_category'] ?? '';
+$admin_link_category = is_string($admin_link_category_raw) && in_array($admin_link_category_raw, $link_categories, true)
+    ? $admin_link_category_raw
+    : '';
+$admin_link_tier_raw = $_GET['link_tier'] ?? '';
+$admin_link_tier = is_string($admin_link_tier_raw) && in_array($admin_link_tier_raw, $link_required_tiers, true)
+    ? $admin_link_tier_raw
+    : '';
 $all_tags = get_all_tags();
-$admin_links = get_admin_links($admin_link_search, $admin_link_sort, $admin_link_tag);
+$admin_links = get_admin_links($admin_link_search, $admin_link_sort, $admin_link_tag, $admin_link_category, $admin_link_tier);
 
 $initial_edit_link_id = null;
 $admin_link_editor_links = [];
@@ -803,7 +821,7 @@ if (isset($_GET['edit_link_id'])) {
 if (isset($_GET['tab'])) {
     $active_tab = $_GET['tab'];
 }
-if ($admin_link_search !== '' || $admin_link_tag !== '' || isset($_GET['link_sort'])) {
+if ($admin_link_search !== '' || $admin_link_tag !== '' || $admin_link_category !== '' || $admin_link_tier !== '' || isset($_GET['link_sort'])) {
     $active_tab = 'links';
 }
 
@@ -857,7 +875,7 @@ foreach ($counts as $c) {
     table{width:100%;border-collapse:collapse}
     th,td{padding:8px;border-bottom:1px solid var(--border); text-align: left;}
     .admin-link-filters{display:grid;gap:10px;align-items:end}
-    @media(min-width:768px){.admin-link-filters{grid-template-columns:2fr 1fr 1fr auto}}
+    @media(min-width:768px){.admin-link-filters{grid-template-columns:2fr 1fr 1fr 1fr 1fr auto}}
     .admin-table-wrapper{max-height:650px;overflow:auto;border:1px solid var(--border);border-radius:8px}
     .admin-table{min-width:980px}
     .admin-table th{position:sticky;top:0;background:var(--panel);z-index:1;color:var(--muted);font-size:.85rem}
@@ -1045,6 +1063,24 @@ foreach ($counts as $c) {
                     </select>
                 </div>
                 <div>
+                    <label for="link_category">Type</label>
+                    <select id="link_category" name="link_category">
+                        <option value="">All types</option>
+                        <?php foreach ($link_categories as $cat): ?>
+                            <option value="<?= htmlspecialchars($cat) ?>" <?= $admin_link_category === $cat ? 'selected' : '' ?>><?= htmlspecialchars($cat) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label for="link_tier">Tier</label>
+                    <select id="link_tier" name="link_tier">
+                        <option value="">All tiers</option>
+                        <?php foreach ($link_required_tiers as $tier): ?>
+                            <option value="<?= htmlspecialchars($tier) ?>" <?= $admin_link_tier === $tier ? 'selected' : '' ?>><?= htmlspecialchars($tier) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
                     <label for="link_sort">Sort</label>
                     <select id="link_sort" name="link_sort">
                         <option value="content_desc" <?= $admin_link_sort === 'content_desc' ? 'selected' : '' ?>>Content Date: newest</option>
@@ -1055,7 +1091,7 @@ foreach ($counts as $c) {
                 </div>
                 <div>
                     <button class="btn" type="submit">Search</button>
-                    <?php if ($admin_link_search !== '' || $admin_link_tag !== '' || $admin_link_sort !== 'content_desc'): ?>
+                    <?php if ($admin_link_search !== '' || $admin_link_tag !== '' || $admin_link_category !== '' || $admin_link_tier !== '' || $admin_link_sort !== 'content_desc'): ?>
                         <a class="btn small" style="background: var(--muted); margin-left: 6px;" href="?tab=links">Clear</a>
                     <?php endif; ?>
                 </div>
@@ -1108,6 +1144,8 @@ foreach ($counts as $c) {
                                             'edit_link_id' => $link['id'],
                                             'link_q' => $admin_link_search,
                                             'link_tag' => $admin_link_tag,
+                                            'link_category' => $admin_link_category,
+                                            'link_tier' => $admin_link_tier,
                                             'link_sort' => $admin_link_sort,
                                         ];
                                     ?>
@@ -1116,6 +1154,8 @@ foreach ($counts as $c) {
                                         <input type="hidden" name="delete_link_id" value="<?= $link['id'] ?>">
                                         <input type="hidden" name="return_link_q" value="<?= htmlspecialchars($admin_link_search) ?>">
                                         <input type="hidden" name="return_link_tag" value="<?= htmlspecialchars($admin_link_tag) ?>">
+                                        <input type="hidden" name="return_link_category" value="<?= htmlspecialchars($admin_link_category) ?>">
+                                        <input type="hidden" name="return_link_tier" value="<?= htmlspecialchars($admin_link_tier) ?>">
                                         <input type="hidden" name="return_link_sort" value="<?= htmlspecialchars($admin_link_sort) ?>">
                                         <button type="submit" class="btn small danger">Delete</button>
                                     </form>
@@ -1141,6 +1181,8 @@ foreach ($counts as $c) {
                     <input type="hidden" id="editor_link_id" name="link_id" value="">
                     <input type="hidden" name="return_link_q" value="<?= htmlspecialchars($admin_link_search) ?>">
                     <input type="hidden" name="return_link_tag" value="<?= htmlspecialchars($admin_link_tag) ?>">
+                    <input type="hidden" name="return_link_category" value="<?= htmlspecialchars($admin_link_category) ?>">
+                    <input type="hidden" name="return_link_tier" value="<?= htmlspecialchars($admin_link_tier) ?>">
                     <input type="hidden" name="return_link_sort" value="<?= htmlspecialchars($admin_link_sort) ?>">
                     <?php if ($shortener_enabled): ?>
                         <p class="muted" style="margin: 0;">Shortener enabled. New links will use <?= htmlspecialchars($shortener_cfg['base_url']) ?>.</p>
@@ -1600,6 +1642,8 @@ function openTab(tabName) {
             edit_link_id: link.id,
             link_q: returnFilterValue('return_link_q'),
             link_tag: returnFilterValue('return_link_tag'),
+            link_category: returnFilterValue('return_link_category'),
+            link_tier: returnFilterValue('return_link_tier'),
             link_sort: returnFilterValue('return_link_sort'),
         }).toString();
         edit.dataset.openLinkEditor = 'edit';
@@ -1619,6 +1663,8 @@ function openTab(tabName) {
             ['delete_link_id', link.id],
             ['return_link_q', returnFilterValue('return_link_q')],
             ['return_link_tag', returnFilterValue('return_link_tag')],
+            ['return_link_category', returnFilterValue('return_link_category')],
+            ['return_link_tier', returnFilterValue('return_link_tier')],
             ['return_link_sort', returnFilterValue('return_link_sort')],
         ].forEach(([name, value]) => {
             const input = document.createElement('input');
@@ -1699,6 +1745,17 @@ function openTab(tabName) {
 
     function upsertLinkRow(link) {
         let row = document.querySelector(`[data-link-row="${link.id}"]`);
+        const categoryFilter = returnFilterValue('return_link_category');
+        const tierFilter = returnFilterValue('return_link_tier');
+        if ((categoryFilter && link.category !== categoryFilter) || (tierFilter && link.required_tier !== tierFilter)) {
+            if (row) row.remove();
+            if (linkCount) {
+                const rows = document.querySelectorAll('[data-link-row]').length;
+                linkCount.textContent = rows + ' link' + (rows === 1 ? '' : 's') + ' shown.';
+            }
+            return;
+        }
+
         if (row) {
             updateRow(row, link);
             return;
