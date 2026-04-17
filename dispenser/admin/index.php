@@ -130,6 +130,68 @@ function admin_link_redirect_url(string $notice, ?string $short_url = null): str
     return '?' . http_build_query($params);
 }
 
+function is_admin_ajax_request(): bool {
+    return ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'XMLHttpRequest'
+        || ($_POST['admin_ajax'] ?? '') === '1';
+}
+
+function admin_json_response(array $payload, int $status = 200): void {
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+function admin_link_editor_data(array $link, ?array $tag_names = null): array {
+    if ($tag_names === null) {
+        if (isset($link['tag_names']) && is_string($link['tag_names']) && $link['tag_names'] !== '') {
+            $tag_names = explode(', ', $link['tag_names']);
+        } else {
+            $tag_names = get_link_tag_names((int)$link['id']);
+        }
+    }
+
+    return [
+        'id' => (int)$link['id'],
+        'title' => (string)($link['title'] ?? ''),
+        'description' => (string)($link['description'] ?? ''),
+        'url' => (string)($link['url'] ?? ''),
+        'youtube_url' => (string)($link['youtube_url'] ?? ''),
+        'patreon_post_url' => (string)($link['patreon_post_url'] ?? ''),
+        'blog_post_url' => (string)($link['blog_post_url'] ?? ''),
+        'content_date' => (string)($link['content_date'] ?? ''),
+        'category' => (string)($link['category'] ?? 'Project'),
+        'required_tier' => (string)($link['required_tier'] ?? 'Gold'),
+        'release_id' => $link['release_id'] !== null ? (int)$link['release_id'] : '',
+        'created_at' => (string)($link['created_at'] ?? ''),
+        'short_url' => (string)($link['short_url'] ?? ''),
+        'short_code' => (string)($link['short_code'] ?? ''),
+        'image_thumb_path' => (string)($link['image_thumb_path'] ?? ''),
+        'image_original_name' => (string)($link['image_original_name'] ?? ''),
+        'public_path' => public_link_path($link),
+        'tags' => $tag_names,
+    ];
+}
+
+function admin_link_saved_response(int $link_id, string $notice, ?string $short_url = null): void {
+    if (!is_admin_ajax_request()) {
+        header('Location: ' . admin_link_redirect_url($notice, $short_url));
+        exit;
+    }
+
+    $saved_link = get_link_by_id($link_id);
+    if (!$saved_link) {
+        admin_json_response(['ok' => false, 'message' => 'Link was saved but could not be reloaded.'], 500);
+    }
+
+    admin_json_response([
+        'ok' => true,
+        'message' => $notice,
+        'short_url' => $short_url,
+        'link' => admin_link_editor_data($saved_link),
+    ]);
+}
+
 function normalize_github_repo(string $value): string {
     $value = trim($value);
     if (!preg_match('/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/', $value)) {
@@ -465,6 +527,9 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
 
             if (!$existing_link) {
                 $msg = "Error updating link. Link not found.";
+                if (is_admin_ajax_request()) {
+                    admin_json_response(['ok' => false, 'message' => $msg], 404);
+                }
             } else {
                 $short_meta = [
                     'shortlink_id' => $existing_link['shortlink_id'] ?? null,
@@ -502,14 +567,16 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                     if ($delete_existing_image_after_save) {
                         delete_link_image_files($existing_link);
                     }
-                    header('Location: ' . admin_link_redirect_url('Link updated successfully.' . $blog_match_notice, $short_meta['short_url'] ?? null));
-                    exit;
+                    admin_link_saved_response((int)$link_id, 'Link updated successfully.' . $blog_match_notice, $short_meta['short_url'] ?? null);
                 }
 
                 if ($uploaded_image) {
                     delete_link_image_files($uploaded_image);
                 }
                 $msg = "Error updating link.";
+                if (is_admin_ajax_request()) {
+                    admin_json_response(['ok' => false, 'message' => $msg], 500);
+                }
             }
         } else {
             $short_meta = [
@@ -531,8 +598,7 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
             $created = create_link($title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name']);
             if ($created) {
                 sync_link_tags((int)$created, $tag_names);
-                header('Location: ' . admin_link_redirect_url('Link created successfully.' . $blog_match_notice, $short_meta['short_url'] ?? null));
-                exit;
+                admin_link_saved_response((int)$created, 'Link created successfully.' . $blog_match_notice, $short_meta['short_url'] ?? null);
             } else {
                 if ($shortener_enabled && !empty($short_meta['shortlink_id'])) {
                     try { delete_shortlink((int)$short_meta['shortlink_id']); } catch (Throwable $cleanupError) {}
@@ -541,6 +607,9 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                     delete_link_image_files($uploaded_image);
                 }
                 $msg = "Error creating link.";
+                if (is_admin_ajax_request()) {
+                    admin_json_response(['ok' => false, 'message' => $msg], 500);
+                }
             }
         }
     } catch (Throwable $e) {
@@ -548,6 +617,9 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
             delete_link_image_files($uploaded_image);
         }
         $msg = "Error saving link. " . $e->getMessage();
+        if (is_admin_ajax_request()) {
+            admin_json_response(['ok' => false, 'message' => $msg], 400);
+        }
     }
 }
 // Handle deleting a link
@@ -713,26 +785,7 @@ $admin_links = get_admin_links($admin_link_search, $admin_link_sort, $admin_link
 $initial_edit_link_id = null;
 $admin_link_editor_links = [];
 foreach ($admin_links as $link) {
-    $tag_names = !empty($link['tag_names']) ? explode(', ', (string)$link['tag_names']) : [];
-    $admin_link_editor_links[(string)$link['id']] = [
-        'id' => (int)$link['id'],
-        'title' => (string)($link['title'] ?? ''),
-        'description' => (string)($link['description'] ?? ''),
-        'url' => (string)($link['url'] ?? ''),
-        'youtube_url' => (string)($link['youtube_url'] ?? ''),
-        'patreon_post_url' => (string)($link['patreon_post_url'] ?? ''),
-        'blog_post_url' => (string)($link['blog_post_url'] ?? ''),
-        'content_date' => (string)($link['content_date'] ?? ''),
-        'category' => (string)($link['category'] ?? 'Project'),
-        'required_tier' => (string)($link['required_tier'] ?? 'Gold'),
-        'release_id' => $link['release_id'] !== null ? (int)$link['release_id'] : '',
-        'short_url' => (string)($link['short_url'] ?? ''),
-        'short_code' => (string)($link['short_code'] ?? ''),
-        'image_thumb_path' => (string)($link['image_thumb_path'] ?? ''),
-        'image_original_name' => (string)($link['image_original_name'] ?? ''),
-        'public_path' => public_link_path($link),
-        'tags' => $tag_names,
-    ];
+    $admin_link_editor_links[(string)$link['id']] = admin_link_editor_data($link);
 }
 if (isset($_GET['edit_link_id'])) {
     $requested_edit_link_id = filter_var($_GET['edit_link_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -741,25 +794,7 @@ if (isset($_GET['edit_link_id'])) {
         if (!isset($admin_link_editor_links[(string)$initial_edit_link_id])) {
             $edit_link = get_link_by_id($initial_edit_link_id);
             if ($edit_link) {
-                $admin_link_editor_links[(string)$edit_link['id']] = [
-                    'id' => (int)$edit_link['id'],
-                    'title' => (string)($edit_link['title'] ?? ''),
-                    'description' => (string)($edit_link['description'] ?? ''),
-                    'url' => (string)($edit_link['url'] ?? ''),
-                    'youtube_url' => (string)($edit_link['youtube_url'] ?? ''),
-                    'patreon_post_url' => (string)($edit_link['patreon_post_url'] ?? ''),
-                    'blog_post_url' => (string)($edit_link['blog_post_url'] ?? ''),
-                    'content_date' => (string)($edit_link['content_date'] ?? ''),
-                    'category' => (string)($edit_link['category'] ?? 'Project'),
-                    'required_tier' => (string)($edit_link['required_tier'] ?? 'Gold'),
-                    'release_id' => $edit_link['release_id'] !== null ? (int)$edit_link['release_id'] : '',
-                    'short_url' => (string)($edit_link['short_url'] ?? ''),
-                    'short_code' => (string)($edit_link['short_code'] ?? ''),
-                    'image_thumb_path' => (string)($edit_link['image_thumb_path'] ?? ''),
-                    'image_original_name' => (string)($edit_link['image_original_name'] ?? ''),
-                    'public_path' => public_link_path($edit_link),
-                    'tags' => get_link_tag_names((int)$edit_link['id']),
-                ];
+                $admin_link_editor_links[(string)$edit_link['id']] = admin_link_editor_data($edit_link);
             }
         }
     }
@@ -802,7 +837,7 @@ foreach ($counts as $c) {
 <style>
     :root { --bg:#0e0f13; --panel:#151822; --text:#e6e6e6; --muted:#a0a4b8; --accent:#56d364; --acccent-secondary: #d1d356; --danger:#ff6b6b; --warn:#f7b500; --border:#222536; --radius:10px; --spacing:16px; font-family: system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif; }
     html,body{background:var(--bg);color:var(--text);margin:0}
-    header, main { max-width: 900px; margin: 0 auto; padding: calc(var(--spacing) * 2) var(--spacing); }
+    header, main { max-width: 1440px; margin: 0 auto; padding: calc(var(--spacing) * 2) var(--spacing); }
     .panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:calc(var(--spacing)*1.5)}
     .grid{display:grid;gap:var(--spacing)}
     @media(min-width:768px){.grid{grid-template-columns:1fr 1fr}}
@@ -827,6 +862,8 @@ foreach ($counts as $c) {
     .admin-table{min-width:980px}
     .admin-table th{position:sticky;top:0;background:var(--panel);z-index:1;color:var(--muted);font-size:.85rem}
     .admin-table td{vertical-align:top}
+    .admin-table th:last-child,.admin-table td:last-child{position:sticky;right:0;background:var(--panel);z-index:2;box-shadow:-10px 0 16px rgba(14,15,19,.72)}
+    .admin-table th:last-child{z-index:3}
     .admin-table a{color:var(--accent);font-weight:600;text-decoration:none}
     .admin-table a:hover,.admin-table a:focus{text-decoration:underline}
     .admin-table a.btn:hover,.admin-table a.btn:focus{text-decoration:none}
@@ -847,8 +884,11 @@ foreach ($counts as $c) {
     .admin-modal-close{width:36px;height:36px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:24px;line-height:1;cursor:pointer}
     .admin-modal-close:hover,.admin-modal-close:focus{border-color:var(--accent);color:var(--accent)}
     .admin-modal-body{overflow:auto;padding:18px}
+    .admin-modal-error{margin:0;padding:10px 12px;border:1px solid var(--danger);border-radius:8px;color:var(--danger);background:rgba(255,107,107,.08)}
+    .admin-modal-error[hidden]{display:none}
     .admin-form-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;position:sticky;bottom:-18px;margin:0 -18px -18px;padding:14px 18px;background:linear-gradient(180deg,rgba(21,24,34,.92),var(--panel));border-top:1px solid var(--border)}
     .admin-secondary-button{background:var(--muted);color:#101219}
+    .admin-save-status{color:var(--muted)}
     
     /* Tabs */
     .tab-nav { display:flex; gap: var(--spacing); border-bottom:1px solid var(--border); padding-bottom: var(--spacing); margin-bottom: var(--spacing); }
@@ -875,7 +915,7 @@ foreach ($counts as $c) {
   </nav>
 
   <?php if ($msg): ?>
-    <div class="panel" style="margin-bottom: var(--spacing); border-color: var(--accent);">
+    <div class="panel" id="adminFlash" style="margin-bottom: var(--spacing); border-color: var(--accent);">
         <p style="margin:0; color: var(--accent);"><?= htmlspecialchars($msg) ?></p>
         <?php if ($flash_short_url): ?>
         <p style="margin:8px 0 0;">
@@ -980,7 +1020,7 @@ foreach ($counts as $c) {
             <div class="admin-link-toolbar">
                 <div>
                     <h2>Existing Links</h2>
-                    <p class="muted" style="margin: 6px 0 0;"><?= count($admin_links) ?> link<?= count($admin_links) === 1 ? '' : 's' ?> shown.</p>
+                    <p class="muted" id="adminLinkCount" style="margin: 6px 0 0;"><?= count($admin_links) ?> link<?= count($admin_links) === 1 ? '' : 's' ?> shown.</p>
                 </div>
                 <button class="btn" type="button" data-open-link-editor="create">New Link</button>
             </div>
@@ -1028,10 +1068,10 @@ foreach ($counts as $c) {
                             <tr><td colspan="10" class="muted">No links match this view.</td></tr>
                         <?php else: ?>
                             <?php foreach ($admin_links as $link): ?>
-                            <tr>
-                                <td class="admin-title-cell"><?= htmlspecialchars($link['title']) ?></td>
-                                <td><span class="muted"><?= htmlspecialchars($link['category']) ?></span></td>
-                                <td>
+                            <tr data-link-row="<?= (int)$link['id'] ?>">
+                                <td class="admin-title-cell" data-link-cell="title"><?= htmlspecialchars($link['title']) ?></td>
+                                <td><span class="muted" data-link-cell="category"><?= htmlspecialchars($link['category']) ?></span></td>
+                                <td data-link-cell="tags">
                                     <?php if (!empty($link['tag_names'])): ?>
                                         <?php foreach (explode(', ', $link['tag_names']) as $tag_name): ?>
                                             <span class="tag-chip"><?= htmlspecialchars($tag_name) ?></span>
@@ -1040,20 +1080,20 @@ foreach ($counts as $c) {
                                         <span class="muted">None</span>
                                     <?php endif; ?>
                                 </td>
-                                <td><span class="muted"><?= htmlspecialchars($link['required_tier']) ?></span></td>
-                                <td class="admin-date-cell"><span class="muted"><?= htmlspecialchars($link['content_date'] ?: 'None') ?></span></td>
+                                <td><span class="muted" data-link-cell="tier"><?= htmlspecialchars($link['required_tier']) ?></span></td>
+                                <td class="admin-date-cell"><span class="muted" data-link-cell="content_date"><?= htmlspecialchars($link['content_date'] ?: 'None') ?></span></td>
                                 <td class="admin-date-cell"><span class="muted"><?= htmlspecialchars(substr((string)$link['created_at'], 0, 10)) ?></span></td>
                                 <td>
-                                    <a href="../<?= htmlspecialchars(public_link_path($link)) ?>" target="_blank" rel="noopener noreferrer">Open</a>
+                                    <a href="../<?= htmlspecialchars(public_link_path($link)) ?>" target="_blank" rel="noopener noreferrer" data-link-cell="public">Open</a>
                                 </td>
-                                <td>
+                                <td data-link-cell="blog">
                                     <?php if (!empty($link['blog_post_url'])): ?>
                                         <a href="<?= htmlspecialchars($link['blog_post_url']) ?>" target="_blank" rel="noopener noreferrer">Blog</a>
                                     <?php else: ?>
                                         <span class="muted">None</span>
                                     <?php endif; ?>
                                 </td>
-                                <td>
+                                <td data-link-cell="short">
                                     <?php if (!empty($link['short_url'])): ?>
                                         <a href="<?= htmlspecialchars($link['short_url']) ?>" target="_blank" rel="noopener noreferrer"><?= htmlspecialchars($link['short_code'] ?: $link['short_url']) ?></a>
                                     <?php else: ?>
@@ -1107,6 +1147,7 @@ foreach ($counts as $c) {
                     <?php else: ?>
                         <p class="muted" style="margin: 0;">Shortener disabled. Add the `shortener` config block in `dispenser/config.php` to start tracking downloads via polarity.me.</p>
                     <?php endif; ?>
+                    <p class="admin-modal-error" id="linkEditorError" hidden></p>
                     <div>
                         <label for="new_link_title">Title</label>
                         <input id="new_link_title" name="new_link_title" type="text" required>
@@ -1199,6 +1240,7 @@ foreach ($counts as $c) {
                     <div class="admin-form-actions">
                         <button class="btn" id="linkEditorSubmit" type="submit">Create Link</button>
                         <button class="btn admin-secondary-button" type="button" data-close-link-editor>Close</button>
+                        <span class="admin-save-status" id="linkEditorSaveStatus" aria-live="polite"></span>
                     </div>
                 </form>
             </div>
@@ -1354,6 +1396,9 @@ function openTab(tabName) {
     const imagePreviewImg = document.getElementById('link_image_preview_img');
     const removeImageLabel = document.getElementById('remove_link_image_label');
     const removeImage = document.getElementById('remove_link_image');
+    const editorError = document.getElementById('linkEditorError');
+    const saveStatus = document.getElementById('linkEditorSaveStatus');
+    const linkCount = document.getElementById('adminLinkCount');
 
     function getField(id) {
         return document.getElementById(id);
@@ -1362,6 +1407,58 @@ function openTab(tabName) {
     function setValue(id, value) {
         const field = getField(id);
         if (field) field.value = value || '';
+    }
+
+    function setText(node, text) {
+        if (node) node.textContent = text || '';
+    }
+
+    function showEditorError(message) {
+        if (!editorError) return;
+        editorError.textContent = message || 'Something went wrong.';
+        editorError.hidden = false;
+    }
+
+    function clearEditorStatus() {
+        if (editorError) {
+            editorError.textContent = '';
+            editorError.hidden = true;
+        }
+        setText(saveStatus, '');
+    }
+
+    function showNotice(message, shortUrl) {
+        let flash = document.getElementById('adminFlash');
+        const main = document.querySelector('main');
+        const nav = document.querySelector('.tab-nav');
+        if (!flash && main && nav) {
+            flash = document.createElement('div');
+            flash.id = 'adminFlash';
+            flash.className = 'panel';
+            flash.style.marginBottom = 'var(--spacing)';
+            flash.style.borderColor = 'var(--accent)';
+            nav.insertAdjacentElement('afterend', flash);
+        }
+        if (!flash) return;
+
+        flash.replaceChildren();
+        const messageNode = document.createElement('p');
+        messageNode.style.margin = '0';
+        messageNode.style.color = 'var(--accent)';
+        messageNode.textContent = message || 'Link saved.';
+        flash.appendChild(messageNode);
+
+        if (shortUrl) {
+            const shortNode = document.createElement('p');
+            shortNode.style.margin = '8px 0 0';
+            const anchor = document.createElement('a');
+            anchor.href = shortUrl;
+            anchor.target = '_blank';
+            anchor.rel = 'noopener noreferrer';
+            anchor.textContent = shortUrl;
+            shortNode.appendChild(anchor);
+            flash.appendChild(shortNode);
+        }
     }
 
     function setShortStatus(mode, link) {
@@ -1407,11 +1504,225 @@ function openTab(tabName) {
         if (removeImage) removeImage.checked = false;
     }
 
+    function mutedText(text) {
+        const span = document.createElement('span');
+        span.className = 'muted';
+        span.textContent = text;
+        return span;
+    }
+
+    function renderTagsCell(cell, link) {
+        cell.replaceChildren();
+        if (Array.isArray(link.tags) && link.tags.length) {
+            link.tags.forEach((tag) => {
+                const chip = document.createElement('span');
+                chip.className = 'tag-chip';
+                chip.textContent = tag;
+                cell.appendChild(chip);
+            });
+        } else {
+            cell.appendChild(mutedText('None'));
+        }
+    }
+
+    function renderBlogCell(cell, link) {
+        cell.replaceChildren();
+        if (link.blog_post_url) {
+            const anchor = document.createElement('a');
+            anchor.href = link.blog_post_url;
+            anchor.target = '_blank';
+            anchor.rel = 'noopener noreferrer';
+            anchor.textContent = 'Blog';
+            cell.appendChild(anchor);
+        } else {
+            cell.appendChild(mutedText('None'));
+        }
+    }
+
+    function renderShortCell(cell, link) {
+        cell.replaceChildren();
+        if (link.short_url) {
+            const anchor = document.createElement('a');
+            anchor.href = link.short_url;
+            anchor.target = '_blank';
+            anchor.rel = 'noopener noreferrer';
+            anchor.textContent = link.short_code || link.short_url;
+            cell.appendChild(anchor);
+        } else {
+            cell.appendChild(mutedText('Not created'));
+        }
+    }
+
+    function updateRow(row, link) {
+        setText(row.querySelector('[data-link-cell="title"]'), link.title);
+        setText(row.querySelector('[data-link-cell="category"]'), link.category);
+        setText(row.querySelector('[data-link-cell="tier"]'), link.required_tier);
+        setText(row.querySelector('[data-link-cell="content_date"]'), link.content_date || 'None');
+
+        const publicAnchor = row.querySelector('[data-link-cell="public"]');
+        if (publicAnchor) publicAnchor.href = '../' + link.public_path;
+
+        const tagsCell = row.querySelector('[data-link-cell="tags"]');
+        if (tagsCell) renderTagsCell(tagsCell, link);
+
+        const blogCell = row.querySelector('[data-link-cell="blog"]');
+        if (blogCell) renderBlogCell(blogCell, link);
+
+        const shortCell = row.querySelector('[data-link-cell="short"]');
+        if (shortCell) renderShortCell(shortCell, link);
+
+        const editLink = row.querySelector('[data-open-link-editor="edit"]');
+        if (editLink) {
+            editLink.dataset.linkId = link.id;
+            const url = new URL(editLink.href, window.location.href);
+            url.searchParams.set('edit_link_id', link.id);
+            editLink.href = url.pathname + url.search;
+        }
+
+        const deleteInput = row.querySelector('input[name="delete_link_id"]');
+        if (deleteInput) deleteInput.value = link.id;
+    }
+
+    function returnFilterValue(name) {
+        const input = form.querySelector(`[name="${name}"]`);
+        return input ? input.value : '';
+    }
+
+    function createActionCell(link) {
+        const cell = document.createElement('td');
+        const actions = document.createElement('div');
+        actions.className = 'admin-actions';
+
+        const edit = document.createElement('a');
+        edit.className = 'btn small warn';
+        edit.href = '?' + new URLSearchParams({
+            tab: 'links',
+            edit_link_id: link.id,
+            link_q: returnFilterValue('return_link_q'),
+            link_tag: returnFilterValue('return_link_tag'),
+            link_sort: returnFilterValue('return_link_sort'),
+        }).toString();
+        edit.dataset.openLinkEditor = 'edit';
+        edit.dataset.linkId = link.id;
+        edit.textContent = 'Edit';
+        edit.addEventListener('click', (event) => {
+            if (openEditor('edit', link.id)) {
+                event.preventDefault();
+            }
+        });
+
+        const deleteForm = document.createElement('form');
+        deleteForm.method = 'post';
+        deleteForm.style.display = 'inline';
+        deleteForm.style.margin = '0';
+        [
+            ['delete_link_id', link.id],
+            ['return_link_q', returnFilterValue('return_link_q')],
+            ['return_link_tag', returnFilterValue('return_link_tag')],
+            ['return_link_sort', returnFilterValue('return_link_sort')],
+        ].forEach(([name, value]) => {
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = name;
+            input.value = value;
+            deleteForm.appendChild(input);
+        });
+        const deleteButton = document.createElement('button');
+        deleteButton.type = 'submit';
+        deleteButton.className = 'btn small danger';
+        deleteButton.textContent = 'Delete';
+        deleteForm.appendChild(deleteButton);
+
+        actions.append(edit, deleteForm);
+        cell.appendChild(actions);
+        return cell;
+    }
+
+    function createRow(link) {
+        const row = document.createElement('tr');
+        row.dataset.linkRow = link.id;
+
+        const titleCell = document.createElement('td');
+        titleCell.className = 'admin-title-cell';
+        titleCell.dataset.linkCell = 'title';
+        row.appendChild(titleCell);
+
+        const categoryCell = document.createElement('td');
+        const categoryText = mutedText('');
+        categoryText.dataset.linkCell = 'category';
+        categoryCell.appendChild(categoryText);
+        row.appendChild(categoryCell);
+
+        const tagsCell = document.createElement('td');
+        tagsCell.dataset.linkCell = 'tags';
+        row.appendChild(tagsCell);
+
+        const tierCell = document.createElement('td');
+        const tierText = mutedText('');
+        tierText.dataset.linkCell = 'tier';
+        tierCell.appendChild(tierText);
+        row.appendChild(tierCell);
+
+        const contentDateCell = document.createElement('td');
+        contentDateCell.className = 'admin-date-cell';
+        const contentDateText = mutedText('');
+        contentDateText.dataset.linkCell = 'content_date';
+        contentDateCell.appendChild(contentDateText);
+        row.appendChild(contentDateCell);
+
+        const entryDateCell = document.createElement('td');
+        entryDateCell.className = 'admin-date-cell';
+        entryDateCell.appendChild(mutedText((link.created_at || '').slice(0, 10)));
+        row.appendChild(entryDateCell);
+
+        const publicCell = document.createElement('td');
+        const publicLink = document.createElement('a');
+        publicLink.target = '_blank';
+        publicLink.rel = 'noopener noreferrer';
+        publicLink.dataset.linkCell = 'public';
+        publicLink.textContent = 'Open';
+        publicCell.appendChild(publicLink);
+        row.appendChild(publicCell);
+
+        const blogCell = document.createElement('td');
+        blogCell.dataset.linkCell = 'blog';
+        row.appendChild(blogCell);
+
+        const shortCell = document.createElement('td');
+        shortCell.dataset.linkCell = 'short';
+        row.appendChild(shortCell);
+
+        row.appendChild(createActionCell(link));
+        updateRow(row, link);
+        return row;
+    }
+
+    function upsertLinkRow(link) {
+        let row = document.querySelector(`[data-link-row="${link.id}"]`);
+        if (row) {
+            updateRow(row, link);
+            return;
+        }
+
+        const tbody = document.querySelector('.admin-table tbody');
+        if (!tbody) return;
+        const emptyRow = tbody.querySelector('td[colspan="10"]');
+        if (emptyRow) {
+            emptyRow.closest('tr').remove();
+        }
+        tbody.prepend(createRow(link));
+        if (linkCount) {
+            const rows = document.querySelectorAll('[data-link-row]').length;
+            linkCount.textContent = rows + ' link' + (rows === 1 ? '' : 's') + ' shown.';
+        }
+    }
+
     function openEditor(mode, id) {
         const link = mode === 'edit' ? links[String(id)] : null;
         if (mode === 'edit' && !link) return false;
 
         form.reset();
+        clearEditorStatus();
         if (linkIdField) linkIdField.value = link ? link.id : '';
         if (modalTitle) modalTitle.textContent = link ? 'Edit Link' : 'Create Link';
         if (submitButton) submitButton.textContent = link ? 'Update Link' : 'Create Link';
@@ -1441,6 +1752,7 @@ function openTab(tabName) {
     function closeEditor() {
         modal.hidden = true;
         document.body.classList.remove('admin-modal-open');
+        clearEditorStatus();
 
         const url = new URL(window.location);
         if (url.searchParams.has('edit_link_id')) {
@@ -1448,6 +1760,36 @@ function openTab(tabName) {
             window.history.replaceState({}, '', url);
         }
     }
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        clearEditorStatus();
+        if (submitButton) submitButton.disabled = true;
+        setText(saveStatus, 'Saving...');
+
+        try {
+            const response = await fetch(window.location.href, {
+                method: 'POST',
+                body: new FormData(form),
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+            });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) {
+                throw new Error(payload.message || 'Link could not be saved.');
+            }
+
+            links[String(payload.link.id)] = payload.link;
+            upsertLinkRow(payload.link);
+            closeEditor();
+            showNotice(payload.message, payload.short_url);
+        } catch (error) {
+            showEditorError(error instanceof Error ? error.message : 'Link could not be saved.');
+        } finally {
+            if (submitButton) submitButton.disabled = false;
+            setText(saveStatus, '');
+        }
+    });
 
     document.querySelectorAll('[data-open-link-editor]').forEach((trigger) => {
         trigger.addEventListener('click', (event) => {
