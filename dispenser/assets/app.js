@@ -9,8 +9,13 @@ document.addEventListener('DOMContentLoaded', function() {
     let currentController = null;
     let lastFocusedElement = null;
     let activePlayingLinkId = null;
+    const listStateStorageKey = 'polarityDispenser.listState';
 
     if (!appContent) return;
+
+    if ('scrollRestoration' in window.history) {
+        window.history.scrollRestoration = 'manual';
+    }
 
     function searchInput() {
         return document.getElementById('searchInput');
@@ -50,6 +55,111 @@ document.addEventListener('DOMContentLoaded', function() {
         return nextUrl;
     }
 
+    function normalizeListState(state) {
+        if (!state || typeof state.url !== 'string') return null;
+
+        try {
+            const url = withPartial(state.url, null);
+            if (url.origin !== window.location.origin) return null;
+
+            return {
+                url: url.href,
+                scrollY: Math.max(0, parseInt(state.scrollY, 10) || 0)
+            };
+        } catch (error) {
+            return null;
+        }
+    }
+
+    function readStoredListState() {
+        try {
+            return normalizeListState(JSON.parse(window.sessionStorage.getItem(listStateStorageKey) || 'null'));
+        } catch (error) {
+            return null;
+        }
+    }
+
+    function currentListState() {
+        return normalizeListState(window.history.state && window.history.state.linksListState) || readStoredListState();
+    }
+
+    function saveListState(url, scrollY) {
+        const state = normalizeListState({
+            url: url,
+            scrollY: scrollY
+        });
+        if (!state) return null;
+
+        try {
+            window.sessionStorage.setItem(listStateStorageKey, JSON.stringify(state));
+        } catch (error) {
+            // Session storage is a convenience for reloads; history state still covers AJAX navigation.
+        }
+
+        const nextHistoryState = Object.assign({}, window.history.state || {}, {
+            linksListState: state
+        });
+        window.history.replaceState(nextHistoryState, '', window.location.href);
+
+        return state;
+    }
+
+    function updateListLinks() {
+        const state = currentListState();
+        const fallbackUrl = new URL('./index.php', window.location.href).href;
+        appContent.querySelectorAll('[data-list-link]').forEach(link => {
+            link.href = state ? state.url : fallbackUrl;
+        });
+    }
+
+    function restoreScrollPosition(scrollY) {
+        if (typeof scrollY !== 'number') return;
+
+        window.requestAnimationFrame(() => {
+            window.scrollTo({ left: 0, top: scrollY, behavior: 'auto' });
+            window.setTimeout(() => {
+                window.scrollTo({ left: 0, top: scrollY, behavior: 'auto' });
+            }, 100);
+        });
+    }
+
+    function captureFocusedSearch() {
+        const input = searchInput();
+        if (!input || document.activeElement !== input) return null;
+
+        return {
+            value: input.value,
+            selectionStart: input.selectionStart,
+            selectionEnd: input.selectionEnd,
+            selectionDirection: input.selectionDirection
+        };
+    }
+
+    function restoreFocusedSearch(state) {
+        if (!state) return;
+
+        const input = searchInput();
+        if (!input) return;
+
+        try {
+            input.focus({ preventScroll: true });
+        } catch (error) {
+            input.focus();
+        }
+
+        if (typeof input.setSelectionRange === 'function') {
+            const length = input.value.length;
+            const start = Math.min(state.selectionStart ?? length, length);
+            const end = Math.min(state.selectionEnd ?? start, length);
+
+            try {
+                input.setSelectionRange(start, end, state.selectionDirection || 'none');
+            } catch (error) {
+                // Some browsers expose selection APIs inconsistently for search inputs.
+            }
+        }
+    }
+
     function listUrl(page, partial) {
         const url = new URL('./index.php', window.location.href);
         const input = searchInput();
@@ -66,7 +176,8 @@ document.addEventListener('DOMContentLoaded', function() {
         return url;
     }
 
-    function loadUrl(url, partial, pushHistory) {
+    function loadUrl(url, partial, pushHistory, options) {
+        options = options || {};
         if (currentController) {
             currentController.abort();
         }
@@ -82,20 +193,37 @@ document.addEventListener('DOMContentLoaded', function() {
         })
             .then(response => response.ok ? response.json() : Promise.reject(new Error('Request failed')))
             .then(data => {
+                const focusedSearch = captureFocusedSearch();
                 appContent.innerHTML = data.html;
                 const input = searchInput();
                 const button = clearButton();
-                if (input && typeof data.search === 'string') {
-                    input.value = data.search;
+                if (input) {
+                    if (focusedSearch) {
+                        input.value = focusedSearch.value;
+                    } else if (typeof data.search === 'string') {
+                        input.value = data.search;
+                    }
                 }
                 if (button && input) {
                     button.style.display = input.value.trim() ? 'inline-block' : 'none';
                 }
+                updateListLinks();
+                restoreFocusedSearch(focusedSearch);
                 markPlayingItem();
+                const historyState = options.historyState || {};
+                if (partial === 'detail') {
+                    const listState = currentListState();
+                    if (listState) {
+                        historyState.linksListState = listState;
+                    }
+                }
                 if (pushHistory) {
-                    window.history.pushState({}, '', historyUrl);
+                    window.history.pushState(historyState, '', historyUrl);
                 } else {
-                    window.history.replaceState({}, '', historyUrl);
+                    window.history.replaceState(historyState, '', historyUrl);
+                }
+                if (typeof options.restoreScrollY === 'number') {
+                    restoreScrollPosition(options.restoreScrollY);
                 }
             })
             .catch(error => {
@@ -234,6 +362,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const detailLink = e.target.closest('[data-detail-link]');
         if (detailLink && appContent.contains(detailLink)) {
             e.preventDefault();
+            saveListState(window.location.href, window.scrollY);
             loadUrl(detailLink.href, 'detail', true);
             return;
         }
@@ -241,7 +370,11 @@ document.addEventListener('DOMContentLoaded', function() {
         const listLink = e.target.closest('[data-list-link]');
         if (listLink && appContent.contains(listLink)) {
             e.preventDefault();
-            loadUrl(listLink.href, 'links', true);
+            const state = currentListState();
+            loadUrl(state ? state.url : listLink.href, 'links', true, {
+                historyState: state ? { linksListState: state } : {},
+                restoreScrollY: state ? state.scrollY : undefined
+            });
             return;
         }
 
@@ -275,9 +408,15 @@ document.addEventListener('DOMContentLoaded', function() {
         videoModalMinimize.addEventListener('click', toggleVideoSize);
     }
 
-    window.addEventListener('popstate', function() {
+    window.addEventListener('popstate', function(e) {
         const url = new URL(window.location.href);
         const isDetail = url.pathname.endsWith('/link.php');
-        loadUrl(url, isDetail ? 'detail' : 'links', false);
+        const state = normalizeListState(e.state && e.state.linksListState);
+        loadUrl(url, isDetail ? 'detail' : 'links', false, {
+            historyState: e.state || {},
+            restoreScrollY: !isDetail && state ? state.scrollY : undefined
+        });
     });
+
+    updateListLinks();
 });

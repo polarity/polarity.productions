@@ -65,7 +65,7 @@ A small Node deploy script is included so you can push updates without overwriti
 2. Copy [sftp-config.sample.json](sftp-config.sample.json) to a local [sftp-config.json](sftp-config.json) file.
 3. Fill in your SFTP host, username, password, and remote app path.
 4. Preview changes with npm run deploy:sftp:dry-run.
-5. Deploy with npm run deploy:sftp.
+5. Deploy with ```npm run deploy:sftp.```
 
 The script uploads only the contents of [dispenser/](dispenser/), so the local [.buildt/](.buildt/) deploy-state folder is not uploaded. It also excludes your live config files plus anything under [dispenser/uploads/](dispenser/uploads/).
 
