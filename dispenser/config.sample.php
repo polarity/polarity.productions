@@ -12,7 +12,10 @@ return [
   ],
   'shortener' => [
     'enabled' => false,
+    'mode' => 'api', // api for cross-account Uberspace, db for legacy same-server/local access
     'base_url' => 'https://polarity.me/go.php?c=',
+    'api_url' => 'https://polarity.me/shortlink-api.php',
+    'api_token' => '',
     'db' => [
       'host' => '127.0.0.1',
       'port' => 3306,

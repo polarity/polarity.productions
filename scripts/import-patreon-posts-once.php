@@ -1255,7 +1255,7 @@ function patreonImportApplyRows(array &$rows): array {
             $row['reason'] = 'created_link_id: ' . $created;
             $stats['created']++;
         } catch (Throwable $error) {
-            if ($shortenerEnabled && !empty($shortMeta['shortlink_id'])) {
+            if ($shortenerEnabled && !empty($shortMeta['shortlink_id']) && !empty($shortMeta['created'])) {
                 try {
                     delete_shortlink((int)$shortMeta['shortlink_id']);
                 } catch (Throwable) {

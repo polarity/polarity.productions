@@ -155,10 +155,17 @@ function shortener_config(): array {
   $cfg = app_config();
   $shortener = $cfg['shortener'] ?? [];
   $db = $shortener['db'] ?? [];
+  $mode = strtolower(trim((string)($shortener['mode'] ?? 'db')));
+  if (!in_array($mode, ['api', 'db'], true)) {
+    $mode = 'db';
+  }
 
   return [
     'enabled' => (bool)($shortener['enabled'] ?? false),
+    'mode' => $mode,
     'base_url' => $shortener['base_url'] ?? 'https://polarity.me/go.php?c=',
+    'api_url' => $shortener['api_url'] ?? '',
+    'api_token' => $shortener['api_token'] ?? '',
     'db' => [
       'host' => $db['host'] ?? null,
       'port' => (int)($db['port'] ?? 3306),
@@ -172,6 +179,79 @@ function shortener_config(): array {
 function shortener_is_enabled(): bool {
   $cfg = shortener_config();
   return $cfg['enabled'];
+}
+
+function shortener_uses_api(): bool {
+  $cfg = shortener_config();
+  return $cfg['enabled'] && $cfg['mode'] === 'api';
+}
+
+function shortener_api_request(string $action, array $payload = []): array {
+  $cfg = shortener_config();
+  if (!$cfg['enabled']) {
+    throw new RuntimeException('Shortener integration is disabled.');
+  }
+  if ($cfg['mode'] !== 'api') {
+    throw new RuntimeException('Shortener is not configured for API mode.');
+  }
+  if (!function_exists('curl_init')) {
+    throw new RuntimeException('Shortener API mode requires the PHP curl extension.');
+  }
+
+  $apiUrl = trim((string)$cfg['api_url']);
+  $apiToken = trim((string)$cfg['api_token']);
+  if ($apiUrl === '' || $apiToken === '') {
+    throw new RuntimeException('Shortener API config is incomplete.');
+  }
+
+  $body = json_encode(['action' => $action] + $payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+  if (!is_string($body)) {
+    throw new RuntimeException('Could not encode shortener API request.');
+  }
+
+  $ch = curl_init($apiUrl);
+  if (!$ch) {
+    throw new RuntimeException('Could not initialize shortener API request.');
+  }
+
+  curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_POSTFIELDS => $body,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_CONNECTTIMEOUT => 8,
+    CURLOPT_TIMEOUT => 20,
+    CURLOPT_HTTPHEADER => [
+      'Authorization: Bearer ' . $apiToken,
+      'Content-Type: application/json',
+      'Accept: application/json',
+    ],
+  ]);
+
+  $raw = curl_exec($ch);
+  $curlError = curl_error($ch);
+  $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+  curl_close($ch);
+
+  if ($raw === false) {
+    throw new RuntimeException('Shortener API request failed. ' . $curlError);
+  }
+
+  $decoded = json_decode((string)$raw, true);
+  $message = is_array($decoded) && isset($decoded['message']) ? (string)$decoded['message'] : trim((string)$raw);
+  if ($status === 401) {
+    throw new RuntimeException('Shortener API rejected the request. Check api_token.');
+  }
+  if ($status < 200 || $status >= 300) {
+    throw new RuntimeException('Shortener API error. ' . ($message !== '' ? $message : 'HTTP ' . $status));
+  }
+  if (!is_array($decoded)) {
+    throw new RuntimeException('Shortener API returned invalid JSON.');
+  }
+  if (($decoded['ok'] ?? false) !== true) {
+    throw new RuntimeException('Shortener API error. ' . ($message !== '' ? $message : 'Request failed.'));
+  }
+
+  return $decoded;
 }
 
 function get_shortener_pdo(): PDO {
@@ -241,7 +321,38 @@ function build_short_url(string $shortCode): string {
   return $cfg['base_url'] . rawurlencode($shortCode);
 }
 
+function normalize_shortlink_delivery_type(?string $deliveryType): string {
+  $deliveryType = strtolower(trim((string)$deliveryType));
+  return in_array($deliveryType, ['redirect', 'download'], true) ? $deliveryType : 'redirect';
+}
+
+function normalize_short_code_value(?string $shortCode): ?string {
+  $shortCode = trim((string)$shortCode);
+  if ($shortCode === '') return null;
+
+  if (preg_match('#^https?://#i', $shortCode)) {
+    $query = parse_url($shortCode, PHP_URL_QUERY);
+    if (is_string($query)) {
+      parse_str($query, $params);
+      if (!empty($params['c']) && is_string($params['c'])) {
+        $shortCode = $params['c'];
+      }
+    }
+  }
+
+  $shortCode = trim(rawurldecode($shortCode));
+  if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/', $shortCode)) {
+    throw new InvalidArgumentException('Short code must be 1-32 letters, numbers, underscores, or hyphens.');
+  }
+  return $shortCode;
+}
+
 function find_shortlink_by_id(int $shortlinkId): ?array {
+  if (shortener_uses_api()) {
+    $response = shortener_api_request('get_by_id', ['id' => $shortlinkId]);
+    return !empty($response['shortlink']) && is_array($response['shortlink']) ? $response['shortlink'] : null;
+  }
+
   $pdo = get_shortener_pdo();
   ensure_shortener_tables_available($pdo);
 
@@ -251,11 +362,85 @@ function find_shortlink_by_id(int $shortlinkId): ?array {
   return $row ?: null;
 }
 
-function create_shortlink(string $targetUrl, string $title): array {
+function find_shortlink_by_short_code(string $shortCode): ?array {
+  if (shortener_uses_api()) {
+    $response = shortener_api_request('get_by_code', ['short_code' => $shortCode]);
+    return !empty($response['shortlink']) && is_array($response['shortlink']) ? $response['shortlink'] : null;
+  }
+
   $pdo = get_shortener_pdo();
   ensure_shortener_tables_available($pdo);
 
-  $shortCode = generate_unique_short_code($pdo);
+  $stmt = $pdo->prepare('SELECT * FROM shortlinks WHERE short_code = ? LIMIT 1');
+  $stmt->execute([$shortCode]);
+  $row = $stmt->fetch();
+  return $row ?: null;
+}
+
+function find_shortlink_by_target_url(string $targetUrl): ?array {
+  if (shortener_uses_api()) {
+    $response = shortener_api_request('get_by_target_url', ['target_url' => $targetUrl]);
+    return !empty($response['shortlink']) && is_array($response['shortlink']) ? $response['shortlink'] : null;
+  }
+
+  $pdo = get_shortener_pdo();
+  ensure_shortener_tables_available($pdo);
+
+  $stmt = $pdo->prepare('SELECT * FROM shortlinks WHERE target_url = ? ORDER BY id ASC LIMIT 1');
+  $stmt->execute([$targetUrl]);
+  $row = $stmt->fetch();
+  return $row ?: null;
+}
+
+function shortlink_meta_from_row(array $row, bool $created = false): array {
+  $shortCode = (string)($row['short_code'] ?? '');
+  return [
+    'shortlink_id' => (int)($row['id'] ?? $row['shortlink_id'] ?? 0),
+    'short_code' => $shortCode,
+    'short_url' => (string)($row['short_url'] ?? build_short_url($shortCode)),
+    'delivery_type' => normalize_shortlink_delivery_type($row['delivery_type'] ?? null),
+    'created' => (bool)($row['created'] ?? $created),
+  ];
+}
+
+function assert_short_code_available(string $shortCode, ?int $excludeShortlinkId = null): void {
+  $existing = find_shortlink_by_short_code($shortCode);
+  if ($existing && ($excludeShortlinkId === null || (int)$existing['id'] !== $excludeShortlinkId)) {
+    throw new InvalidArgumentException('That short code is already in use.');
+  }
+}
+
+function create_shortlink(string $targetUrl, string $title, string $deliveryType = 'redirect', ?string $shortCode = null): array {
+  $deliveryType = normalize_shortlink_delivery_type($deliveryType);
+  $shortCode = normalize_short_code_value($shortCode);
+
+  if (shortener_uses_api()) {
+    $response = shortener_api_request('create', [
+      'target_url' => $targetUrl,
+      'title' => $title,
+      'delivery_type' => $deliveryType,
+      'short_code' => $shortCode,
+    ]);
+    if (empty($response['shortlink']) || !is_array($response['shortlink'])) {
+      throw new RuntimeException('Shortener API did not return a shortlink.');
+    }
+    return shortlink_meta_from_row($response['shortlink']);
+  }
+
+  $pdo = get_shortener_pdo();
+  ensure_shortener_tables_available($pdo);
+
+  $existing = find_shortlink_by_target_url($targetUrl);
+  if ($existing) {
+    return update_shortlink((int)$existing['id'], $targetUrl, $title, $deliveryType, $shortCode, false);
+  }
+
+  if ($shortCode === null) {
+    $shortCode = generate_unique_short_code($pdo);
+  } else {
+    assert_short_code_available($shortCode);
+  }
+
   $stmt = $pdo->prepare(
     'INSERT INTO shortlinks (short_code, target_url, title, delivery_type, created_at) VALUES (?, ?, ?, ?, ?)'
   );
@@ -263,25 +448,54 @@ function create_shortlink(string $targetUrl, string $title): array {
     $shortCode,
     $targetUrl,
     $title !== '' ? $title : null,
-    'download',
+    $deliveryType,
     date('Y-m-d H:i:s'),
   ]);
 
-  return [
-    'shortlink_id' => (int)$pdo->lastInsertId(),
+  return shortlink_meta_from_row([
+    'id' => (int)$pdo->lastInsertId(),
     'short_code' => $shortCode,
-    'short_url' => build_short_url($shortCode),
-  ];
+    'delivery_type' => $deliveryType,
+  ], true);
 }
 
-function update_shortlink(int $shortlinkId, string $targetUrl, string $title): array {
+function update_shortlink(int $shortlinkId, string $targetUrl, string $title, string $deliveryType = 'redirect', ?string $shortCode = null, bool $created = false): array {
+  $deliveryType = normalize_shortlink_delivery_type($deliveryType);
+  $shortCode = normalize_short_code_value($shortCode);
+
+  if (shortener_uses_api()) {
+    $response = shortener_api_request('update', [
+      'id' => $shortlinkId,
+      'target_url' => $targetUrl,
+      'title' => $title,
+      'delivery_type' => $deliveryType,
+      'short_code' => $shortCode,
+    ]);
+    if (empty($response['shortlink']) || !is_array($response['shortlink'])) {
+      throw new RuntimeException('Shortener API did not return a shortlink.');
+    }
+    return shortlink_meta_from_row($response['shortlink'], $created);
+  }
+
   $pdo = get_shortener_pdo();
   ensure_shortener_tables_available($pdo);
 
-  $stmt = $pdo->prepare('UPDATE shortlinks SET target_url = ?, title = ? WHERE id = ?');
+  if ($shortCode !== null) {
+    assert_short_code_available($shortCode, $shortlinkId);
+  } else {
+    $existing = find_shortlink_by_id($shortlinkId);
+    if (!$existing) {
+      throw new RuntimeException('Shortlink record was not found.');
+    }
+    $shortCode = $existing['short_code'];
+  }
+
+  $stmt = $pdo->prepare('UPDATE shortlinks SET short_code = ?, target_url = ?, title = ?, delivery_type = ? WHERE id = ?');
   $stmt->execute([
+    $shortCode,
     $targetUrl,
     $title !== '' ? $title : null,
+    $deliveryType,
     $shortlinkId,
   ]);
 
@@ -290,14 +504,15 @@ function update_shortlink(int $shortlinkId, string $targetUrl, string $title): a
     throw new RuntimeException('Shortlink record was not found after update.');
   }
 
-  return [
-    'shortlink_id' => (int)$existing['id'],
-    'short_code' => $existing['short_code'],
-    'short_url' => build_short_url($existing['short_code']),
-  ];
+  return shortlink_meta_from_row($existing, $created);
 }
 
 function delete_shortlink(int $shortlinkId): void {
+  if (shortener_uses_api()) {
+    shortener_api_request('delete', ['id' => $shortlinkId]);
+    return;
+  }
+
   $pdo = get_shortener_pdo();
   ensure_shortener_tables_available($pdo);
 
@@ -305,17 +520,19 @@ function delete_shortlink(int $shortlinkId): void {
   $stmt->execute([$shortlinkId]);
 }
 
-function ensure_link_shortlink(array $link, string $title, string $targetUrl): array {
+function ensure_link_shortlink(array $link, string $title, string $targetUrl, string $deliveryType = 'redirect', ?string $shortCode = null): array {
   $shortlinkId = isset($link['shortlink_id']) ? (int)$link['shortlink_id'] : 0;
+  $deliveryType = normalize_shortlink_delivery_type($deliveryType);
+  $shortCode = normalize_short_code_value($shortCode);
 
   if ($shortlinkId > 0) {
     $existing = find_shortlink_by_id($shortlinkId);
     if ($existing) {
-      return update_shortlink($shortlinkId, $targetUrl, $title);
+      return update_shortlink($shortlinkId, $targetUrl, $title, $deliveryType, $shortCode);
     }
   }
 
-  return create_shortlink($targetUrl, $title);
+  return create_shortlink($targetUrl, $title, $deliveryType, $shortCode);
 }
 
 function find_or_create_user(array $profile, string $provider = 'patreon') {
@@ -812,6 +1029,19 @@ function get_link_by_id(int $id) {
     $stmt = $pdo->prepare("SELECT * FROM links WHERE id = ?");
     $stmt->execute([$id]);
     return $stmt->fetch();
+}
+
+function get_link_by_url_with_shortlink(string $url) {
+    $pdo = get_pdo();
+    $stmt = $pdo->prepare("SELECT * FROM links WHERE url = ? AND shortlink_id IS NOT NULL ORDER BY id ASC LIMIT 1");
+    $stmt->execute([$url]);
+    return $stmt->fetch();
+}
+
+function sync_links_for_shortlink(int $shortlinkId, string $shortCode, string $shortUrl): void {
+    $pdo = get_pdo();
+    $stmt = $pdo->prepare("UPDATE links SET short_code = ?, short_url = ? WHERE shortlink_id = ?");
+    $stmt->execute([$shortCode, $shortUrl, $shortlinkId]);
 }
 
 function get_link_by_slug(string $slug) {

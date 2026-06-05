@@ -25,6 +25,7 @@ $github_repo = '';
 $github_path = '';
 $link_categories = ['Link', 'Course', 'Project', 'Preset', 'Samples', 'Scripts', 'Video'];
 $link_required_tiers = ['Free', 'Basic Support', 'Polarity Squad', 'Premium', 'Gold', 'Gold Club'];
+$shortlink_delivery_types = ['redirect' => 'Redirect', 'download' => 'Download'];
 
 function normalize_admin_url(string $value, bool $required = false): ?string {
     $value = trim($value);
@@ -73,6 +74,10 @@ function normalize_admin_tier(string $value, array $allowed): string {
         }
     }
     throw new InvalidArgumentException('Choose a valid required tier.');
+}
+
+function normalize_admin_delivery_type(?string $value): string {
+    return normalize_shortlink_delivery_type($value);
 }
 
 function parse_admin_tags(string $value): array {
@@ -161,6 +166,18 @@ function admin_link_editor_data(array $link, ?array $tag_names = null): array {
         }
     }
 
+    $delivery_type = 'redirect';
+    if (!empty($link['shortlink_id']) && shortener_is_enabled()) {
+        try {
+            $shortlink = find_shortlink_by_id((int)$link['shortlink_id']);
+            if ($shortlink) {
+                $delivery_type = normalize_admin_delivery_type($shortlink['delivery_type'] ?? null);
+            }
+        } catch (Throwable $e) {
+            $delivery_type = 'redirect';
+        }
+    }
+
     return [
         'id' => (int)$link['id'],
         'title' => (string)($link['title'] ?? ''),
@@ -176,6 +193,7 @@ function admin_link_editor_data(array $link, ?array $tag_names = null): array {
         'created_at' => (string)($link['created_at'] ?? ''),
         'short_url' => (string)($link['short_url'] ?? ''),
         'short_code' => (string)($link['short_code'] ?? ''),
+        'delivery_type' => $delivery_type,
         'image_thumb_path' => (string)($link['image_thumb_path'] ?? ''),
         'image_original_name' => (string)($link['image_original_name'] ?? ''),
         'public_path' => public_link_path($link),
@@ -506,6 +524,8 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
         $content_date = normalize_admin_date($_POST['new_link_date'] ?? null);
         $category = normalize_admin_category($_POST['new_link_category'] ?? 'Project', $link_categories);
         $required_tier = normalize_admin_tier(trim($_POST['new_link_tier'] ?? ''), $link_required_tiers);
+        $delivery_type = normalize_admin_delivery_type($_POST['shortlink_delivery_type'] ?? 'redirect');
+        $short_code = normalize_short_code_value($_POST['shortlink_code'] ?? null);
         $tag_input = $_POST['new_link_tags'] ?? '';
         $tag_names = parse_admin_tags(is_string($tag_input) ? $tag_input : '');
         $blog_match_notice = '';
@@ -545,6 +565,8 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                     'shortlink_id' => $existing_link['shortlink_id'] ?? null,
                     'short_code' => $existing_link['short_code'] ?? null,
                     'short_url' => $existing_link['short_url'] ?? null,
+                    'delivery_type' => $delivery_type,
+                    'created' => false,
                 ];
 
                 $image_meta = [
@@ -569,10 +591,13 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                 }
 
                 if ($shortener_enabled) {
-                    $short_meta = ensure_link_shortlink($existing_link, $title, $url);
+                    $short_meta = ensure_link_shortlink($existing_link, $title, $url, $delivery_type, $short_code);
                 }
 
                 if (update_link((int)$link_id, $title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name'])) {
+                    if (!empty($short_meta['shortlink_id']) && !empty($short_meta['short_code']) && !empty($short_meta['short_url'])) {
+                        sync_links_for_shortlink((int)$short_meta['shortlink_id'], (string)$short_meta['short_code'], (string)$short_meta['short_url']);
+                    }
                     sync_link_tags((int)$link_id, $tag_names);
                     if ($delete_existing_image_after_save) {
                         delete_link_image_files($existing_link);
@@ -593,6 +618,8 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                 'shortlink_id' => null,
                 'short_code' => null,
                 'short_url' => null,
+                'delivery_type' => $delivery_type,
+                'created' => false,
             ];
 
             $image_meta = $uploaded_image ?: [
@@ -602,15 +629,23 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
             ];
 
             if ($shortener_enabled) {
-                $short_meta = create_shortlink($url, $title);
+                $existing_shortlink_source = get_link_by_url_with_shortlink($url);
+                if ($existing_shortlink_source) {
+                    $short_meta = ensure_link_shortlink($existing_shortlink_source, $title, $url, $delivery_type, $short_code);
+                } else {
+                    $short_meta = create_shortlink($url, $title, $delivery_type, $short_code);
+                }
             }
 
             $created = create_link($title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name']);
             if ($created) {
+                if (!empty($short_meta['shortlink_id']) && !empty($short_meta['short_code']) && !empty($short_meta['short_url'])) {
+                    sync_links_for_shortlink((int)$short_meta['shortlink_id'], (string)$short_meta['short_code'], (string)$short_meta['short_url']);
+                }
                 sync_link_tags((int)$created, $tag_names);
                 admin_link_saved_response((int)$created, 'Link created successfully.' . $blog_match_notice, $short_meta['short_url'] ?? null);
             } else {
-                if ($shortener_enabled && !empty($short_meta['shortlink_id'])) {
+                if ($shortener_enabled && !empty($short_meta['shortlink_id']) && !empty($short_meta['created'])) {
                     try { delete_shortlink((int)$short_meta['shortlink_id']); } catch (Throwable $cleanupError) {}
                 }
                 if ($uploaded_image) {
@@ -741,18 +776,25 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_github_fi
             'shortlink_id' => null,
             'short_code' => null,
             'short_url' => null,
+            'delivery_type' => 'redirect',
+            'created' => false,
         ];
 
         try {
             if ($shortener_enabled) {
-                $short_meta = create_shortlink($download_url, $title);
+                $existing_shortlink_source = get_link_by_url_with_shortlink($download_url);
+                if ($existing_shortlink_source) {
+                    $short_meta = ensure_link_shortlink($existing_shortlink_source, $title, $download_url, 'redirect');
+                } else {
+                    $short_meta = create_shortlink($download_url, $title);
+                }
             }
 
             if (create_link($title, 'Imported from GitHub', $download_url, null, null, null, 'Preset', 'Free', null, $date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'])) {
                 $count++;
             } else {
                 $failed++;
-                if ($shortener_enabled && !empty($short_meta['shortlink_id'])) {
+                if ($shortener_enabled && !empty($short_meta['shortlink_id']) && !empty($short_meta['created'])) {
                     try { delete_shortlink((int)$short_meta['shortlink_id']); } catch (Throwable $cleanupError) {}
                 }
             }
@@ -1204,9 +1246,17 @@ foreach ($counts as $c) {
                         <input id="new_link_url" name="new_link_url" type="url" required>
                     </div>
                     <div>
-                        <label for="link_short_status">Short Link Status</label>
-                        <input id="link_short_status" type="text" value="" readonly>
+                        <label for="link_short_status">Short Link Code</label>
+                        <input id="link_short_status" name="shortlink_code" type="text" value="" maxlength="32" pattern="[A-Za-z0-9_-]{1,32}">
                         <p class="muted" id="link_short_status_help" style="margin: 8px 0 0;"></p>
+                    </div>
+                    <div>
+                        <label for="shortlink_delivery_type">Short Link Delivery</label>
+                        <select id="shortlink_delivery_type" name="shortlink_delivery_type">
+                            <?php foreach ($shortlink_delivery_types as $value => $label): ?>
+                                <option value="<?= htmlspecialchars($value) ?>" <?= $value === 'redirect' ? 'selected' : '' ?>><?= htmlspecialchars($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
                     </div>
                     <div id="link_public_page_field" hidden>
                         <label for="link_public_page">Public Page</label>
@@ -1431,6 +1481,7 @@ function openTab(tabName) {
     const linkIdField = document.getElementById('editor_link_id');
     const shortStatus = document.getElementById('link_short_status');
     const shortStatusHelp = document.getElementById('link_short_status_help');
+    const deliveryTypeField = document.getElementById('shortlink_delivery_type');
     const publicField = document.getElementById('link_public_page_field');
     const publicInput = document.getElementById('link_public_page');
     const publicAnchor = document.getElementById('link_public_page_anchor');
@@ -1507,17 +1558,29 @@ function openTab(tabName) {
         if (!shortStatus || !shortStatusHelp) return;
 
         if (!shortenerEnabled) {
-            shortStatus.value = 'Disabled in config';
+            shortStatus.value = '';
+            shortStatus.placeholder = 'Disabled in config';
             shortStatusHelp.textContent = 'Enable the shortener config to create tracked polarity.me URLs.';
+            shortStatus.disabled = true;
+            if (deliveryTypeField) deliveryTypeField.disabled = true;
         } else if (mode === 'edit' && link && link.short_url) {
-            shortStatus.value = link.short_url;
-            shortStatusHelp.textContent = 'This link is already tracked. Saving will keep the same short code and sync the target URL.';
+            shortStatus.disabled = false;
+            shortStatus.placeholder = 'Auto-generate';
+            shortStatus.value = link.short_code || '';
+            shortStatusHelp.textContent = 'Saving updates the short code, target URL, and delivery type. Current URL: ' + link.short_url;
+            if (deliveryTypeField) deliveryTypeField.disabled = false;
         } else if (mode === 'edit') {
-            shortStatus.value = 'No short link yet';
-            shortStatusHelp.textContent = 'This is a legacy link. Saving it will create and attach a new short link.';
+            shortStatus.disabled = false;
+            shortStatus.placeholder = 'Auto-generate';
+            shortStatus.value = '';
+            shortStatusHelp.textContent = 'This is a legacy link. Leave blank to generate a code, or enter one manually.';
+            if (deliveryTypeField) deliveryTypeField.disabled = false;
         } else {
-            shortStatus.value = 'Will be created on save';
-            shortStatusHelp.textContent = 'A tracked short link will be generated when you create this link.';
+            shortStatus.disabled = false;
+            shortStatus.placeholder = 'Auto-generate';
+            shortStatus.value = '';
+            shortStatusHelp.textContent = 'Leave blank to generate or reuse a code for this target URL, or enter one manually.';
+            if (deliveryTypeField) deliveryTypeField.disabled = false;
         }
     }
 
@@ -1795,6 +1858,7 @@ function openTab(tabName) {
         setValue('new_link_tags', link && Array.isArray(link.tags) ? link.tags.join(', ') : '');
         setValue('new_link_tier', link ? link.required_tier : 'Gold');
         setValue('link_release_id', link ? link.release_id : '');
+        setValue('shortlink_delivery_type', link ? link.delivery_type : 'redirect');
         setShortStatus(mode, link);
         setPublicPage(link);
         setImagePreview(link);

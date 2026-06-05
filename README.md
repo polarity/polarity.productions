@@ -74,4 +74,5 @@ The script uploads only the contents of [dispenser/](dispenser/), so the local [
 - The app auto-creates the configured database and applies `dispenser/lib/db/schema.sql` on startup.
 - `dispenser/diag.php` can help verify PHP extensions, HTTPS access, and basic config state.
 - The admin panel lives at `/admin/` and is protected with HTTP Basic Auth from `dispenser/config.php`.
+- Production shortlinks are created through the blog API, not by connecting directly to the blog database. See [docs/SHORTLINK-INTEGRATION.md](docs/SHORTLINK-INTEGRATION.md).
 - The current UI styling already has an established dark green visual direction; future UI changes should preserve that rather than redesign it.
