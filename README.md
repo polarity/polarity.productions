@@ -63,11 +63,11 @@ A small Node deploy script is included so you can push updates without overwriti
 
 1. Run npm install once in the repo root.
 2. Copy [sftp-config.sample.json](sftp-config.sample.json) to a local [sftp-config.json](sftp-config.json) file.
-3. Fill in your SFTP host, username, password, and remote app path.
+3. Fill in your SFTP host, username, SSH private key path, and remote app path.
 4. Preview changes with npm run deploy:sftp:dry-run.
 5. Deploy with ```npm run deploy:sftp.```
 
-The script uploads only the contents of [dispenser/](dispenser/), so the local [.buildt/](.buildt/) deploy-state folder is not uploaded. It also excludes your live config files plus anything under [dispenser/uploads/](dispenser/uploads/).
+For the `polarity.productions` Uberspace account, the remote path is `/var/www/virtual/poliprod/html/dispenser`. The script uploads only the contents of [dispenser/](dispenser/), so repo tooling is not uploaded. It also excludes your live config files plus anything under [dispenser/uploads/](dispenser/uploads/).
 
 ## Notes
 

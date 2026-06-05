@@ -18,6 +18,16 @@ const DEFAULT_EXCLUDES = [
   'uploads/**'
 ]
 
+function expandHomePath (filePath) {
+  const value = String(filePath || '').trim()
+  if (!value) return ''
+  if (value === '~') return process.env.USERPROFILE || process.env.HOME || value
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    return path.join(process.env.USERPROFILE || process.env.HOME || '~', value.slice(2))
+  }
+  return value
+}
+
 function formatError (err) {
   return err?.message || String(err)
 }
@@ -77,11 +87,14 @@ function loadSftpConfigFile () {
 
 function validateConfig () {
   const fileConfig = loadSftpConfigFile()
+  const privateKeyPath = expandHomePath(process.env.SFTP_PRIVATE_KEY_PATH || fileConfig.privateKeyPath || '')
   const config = {
     host: process.env.SFTP_HOST || fileConfig.host || '',
     port: parseInt(String(process.env.SFTP_PORT || fileConfig.port || '22'), 10),
     username: process.env.SFTP_USERNAME || fileConfig.username || '',
     password: process.env.SFTP_PASSWORD || fileConfig.password || '',
+    privateKeyPath,
+    privateKeyPassphrase: process.env.SFTP_PRIVATE_KEY_PASSPHRASE || fileConfig.privateKeyPassphrase || '',
     remotePath: sanitizeRemotePath(process.env.SFTP_REMOTE_PATH || fileConfig.remotePath || ''),
     exclude: Array.isArray(fileConfig.exclude)
       ? fileConfig.exclude.map((item) => normalizeRelativePath(item)).filter(Boolean)
@@ -94,8 +107,11 @@ function validateConfig () {
     throw new Error('SFTP_PORT must be a positive integer.')
   }
   if (!config.username) missing.push('username')
-  if (!config.password) missing.push('password')
   if (!config.remotePath) missing.push('remotePath')
+  if (!config.password && !config.privateKeyPath) missing.push('password or privateKeyPath')
+  if (config.privateKeyPath && !fs.existsSync(config.privateKeyPath)) {
+    throw new Error(`SFTP private key not found: ${config.privateKeyPath}`)
+  }
 
   if (missing.length) {
     throw new Error(
@@ -209,6 +225,23 @@ function connectSftp (config) {
   return new Promise((resolve, reject) => {
     const client = new Client()
     let settled = false
+    const connectOptions = {
+      host: config.host,
+      keepaliveCountMax: 6,
+      keepaliveInterval: 10000,
+      port: config.port,
+      readyTimeout: 30000,
+      username: config.username
+    }
+
+    if (config.privateKeyPath) {
+      connectOptions.privateKey = fs.readFileSync(config.privateKeyPath, 'utf8')
+      if (config.privateKeyPassphrase) {
+        connectOptions.passphrase = config.privateKeyPassphrase
+      }
+    } else {
+      connectOptions.password = config.password
+    }
 
     const finish = (err, result) => {
       if (settled) return
@@ -239,15 +272,7 @@ function connectSftp (config) {
       if (!settled) finish(new Error('SFTP connection closed before ready.'))
     })
 
-    client.connect({
-      host: config.host,
-      keepaliveCountMax: 6,
-      keepaliveInterval: 10000,
-      port: config.port,
-      readyTimeout: 30000,
-      username: config.username,
-      password: config.password
-    })
+    client.connect(connectOptions)
   })
 }
 
