@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS `links` (
   `slug` varchar(191) DEFAULT NULL,
   `description` text DEFAULT NULL,
   `url` varchar(2048) NOT NULL,
+  `is_active` tinyint(1) NOT NULL DEFAULT 1,
   `youtube_url` varchar(2048) DEFAULT NULL,
   `patreon_post_url` varchar(2048) DEFAULT NULL,
   `blog_post_url` varchar(2048) DEFAULT NULL,

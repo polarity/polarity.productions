@@ -7,6 +7,8 @@ sftp-config.json
 scripts/*.csv
 
 node_modules/
+local-inventory/
+__pycache__/
 
 # OS
 .DS_Store

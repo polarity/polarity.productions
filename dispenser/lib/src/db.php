@@ -66,6 +66,10 @@ function ensure_schema() {
   $sql = file_get_contents(__DIR__ . '/../db/schema.sql');
   $pdo->exec($sql);
 
+  if (!table_has_column($pdo, 'links', 'is_active')) {
+    $pdo->exec("ALTER TABLE links ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER url");
+  }
+
   // Migration: Add content_date to links if it doesn't exist
   if (!table_has_column($pdo, 'links', 'slug')) {
     $pdo->exec("ALTER TABLE links ADD COLUMN slug VARCHAR(191) DEFAULT NULL AFTER title");
@@ -964,13 +968,13 @@ function get_links_page(string $search = '', int $page = 1, int $per_page = 24):
     $per_page = min(100, max(1, $per_page));
     $offset = ($page - 1) * $per_page;
 
-    $where = '';
+    $where = 'WHERE l.is_active = 1';
     $params = [];
     $search = trim(substr($search, 0, 120));
 
     if ($search !== '') {
         $like = '%' . escape_like_term($search) . '%';
-        $where = "WHERE (
+        $where .= " AND (
             l.title LIKE ? ESCAPE '\\\\'
             OR l.description LIKE ? ESCAPE '\\\\'
             OR l.category LIKE ? ESCAPE '\\\\'
@@ -1053,11 +1057,12 @@ function get_link_by_slug(string $slug) {
 
 function get_public_link(?string $slug, ?int $id) {
     if ($slug !== null && $slug !== '') {
-        return get_link_by_slug($slug);
+        $link = get_link_by_slug($slug);
+        return $link && (int)$link['is_active'] === 1 ? $link : false;
     }
     if ($id !== null && $id > 0) {
         $pdo = get_pdo();
-        $stmt = $pdo->prepare("SELECT l.*, r.name as release_name FROM links l LEFT JOIN releases r ON l.release_id = r.id WHERE l.id = ? LIMIT 1");
+        $stmt = $pdo->prepare("SELECT l.*, r.name as release_name FROM links l LEFT JOIN releases r ON l.release_id = r.id WHERE l.id = ? AND l.is_active = 1 LIMIT 1");
         $stmt->execute([$id]);
         return $stmt->fetch();
     }

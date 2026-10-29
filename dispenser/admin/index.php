@@ -16,6 +16,11 @@ if ($u !== ($cfg['admin']['username'] ?? 'admin') || $p !== ($cfg['admin']['pass
 }
 
 $pdo = get_pdo();
+start_app_session();
+if (empty($_SESSION['link_status_token'])) {
+    $_SESSION['link_status_token'] = bin2hex(random_bytes(32));
+}
+$link_status_token = $_SESSION['link_status_token'];
 $msg = null; $stats = null;
 $flash_short_url = !empty($_GET['short_url']) ? $_GET['short_url'] : null;
 $shortener_cfg = shortener_config();
@@ -181,6 +186,7 @@ function admin_link_editor_data(array $link, ?array $tag_names = null): array {
     return [
         'id' => (int)$link['id'],
         'title' => (string)($link['title'] ?? ''),
+        'is_active' => (int)($link['is_active'] ?? 1),
         'description' => (string)($link['description'] ?? ''),
         'url' => (string)($link['url'] ?? ''),
         'youtube_url' => (string)($link['youtube_url'] ?? ''),
@@ -667,6 +673,22 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
         }
     }
 }
+// Handle reversible publication changes.
+else if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['status_link_id'])) {
+    $active_tab = 'links';
+    $status_id = filter_var($_POST['status_link_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $status = $_POST['is_active'] ?? '';
+    if (!is_string($_POST['link_status_token'] ?? null) || !hash_equals($link_status_token, $_POST['link_status_token'])) {
+        http_response_code(403);
+        $msg = 'Invalid status request. Reload the page and try again.';
+    } elseif ($status_id && in_array($status, ['0', '1'], true) && get_link_by_id((int)$status_id)) {
+        $stmt = $pdo->prepare('UPDATE links SET is_active = ? WHERE id = ?');
+        $stmt->execute([(int)$status, (int)$status_id]);
+        $msg = $status === '1' ? 'Link activated.' : 'Link deactivated.';
+    } else {
+        $msg = 'Invalid link status.';
+    }
+}
 // Handle deleting a link
 else if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_link_id'])) {
     $active_tab = 'links';
@@ -1147,7 +1169,7 @@ foreach ($counts as $c) {
                         <?php else: ?>
                             <?php foreach ($admin_links as $link): ?>
                             <tr data-link-row="<?= (int)$link['id'] ?>">
-                                <td class="admin-title-cell" data-link-cell="title"><?= htmlspecialchars($link['title']) ?></td>
+                                <td class="admin-title-cell" data-link-cell="title"><?= htmlspecialchars($link['title']) ?><?= empty($link['is_active']) ? ' (Inactive)' : '' ?></td>
                                 <td><span class="muted" data-link-cell="category"><?= htmlspecialchars($link['category']) ?></span></td>
                                 <td data-link-cell="tags">
                                     <?php if (!empty($link['tag_names'])): ?>
@@ -1192,6 +1214,12 @@ foreach ($counts as $c) {
                                         ];
                                     ?>
                                     <a href="?<?= htmlspecialchars(http_build_query($edit_params)) ?>" class="btn small warn" data-open-link-editor="edit" data-link-id="<?= (int)$link['id'] ?>">Edit</a>
+                                    <form method="post" style="display:inline; margin:0;" data-link-status-form>
+                                        <input type="hidden" name="status_link_id" value="<?= (int)$link['id'] ?>">
+                                        <input type="hidden" name="is_active" value="<?= empty($link['is_active']) ? '1' : '0' ?>">
+                                        <input type="hidden" name="link_status_token" value="<?= htmlspecialchars($link_status_token) ?>">
+                                        <button type="submit" class="btn small"><?= empty($link['is_active']) ? 'Activate' : 'Deactivate' ?></button>
+                                    </form>
                                     <form method="post" style="display:inline; margin:0;">
                                         <input type="hidden" name="delete_link_id" value="<?= $link['id'] ?>">
                                         <input type="hidden" name="return_link_q" value="<?= htmlspecialchars($admin_link_search) ?>">
@@ -1659,7 +1687,14 @@ function openTab(tabName) {
     }
 
     function updateRow(row, link) {
-        setText(row.querySelector('[data-link-cell="title"]'), link.title);
+        const active = Number(link.is_active) === 1;
+        setText(row.querySelector('[data-link-cell="title"]'), link.title + (active ? '' : ' (Inactive)'));
+        const statusForm = row.querySelector('[data-link-status-form]');
+        if (statusForm) {
+            statusForm.querySelector('[name="status_link_id"]').value = link.id;
+            statusForm.querySelector('[name="is_active"]').value = active ? '0' : '1';
+            statusForm.querySelector('button').textContent = active ? 'Deactivate' : 'Activate';
+        }
         setText(row.querySelector('[data-link-cell="category"]'), link.category);
         setText(row.querySelector('[data-link-cell="tier"]'), link.required_tier);
         setText(row.querySelector('[data-link-cell="content_date"]'), link.content_date || 'None');
@@ -1742,7 +1777,22 @@ function openTab(tabName) {
         deleteButton.textContent = 'Delete';
         deleteForm.appendChild(deleteButton);
 
-        actions.append(edit, deleteForm);
+        const statusForm = deleteForm.cloneNode(true);
+        statusForm.dataset.linkStatusForm = '';
+        statusForm.querySelector('[name="delete_link_id"]').name = 'status_link_id';
+        const statusInput = document.createElement('input');
+        statusInput.type = 'hidden';
+        statusInput.name = 'is_active';
+        statusInput.value = Number(link.is_active) === 1 ? '0' : '1';
+        const tokenInput = document.createElement('input');
+        tokenInput.type = 'hidden';
+        tokenInput.name = 'link_status_token';
+        tokenInput.value = <?= json_encode($link_status_token) ?>;
+        statusForm.append(statusInput, tokenInput);
+        const statusButton = statusForm.querySelector('button');
+        statusButton.className = 'btn small';
+        statusButton.textContent = Number(link.is_active) === 1 ? 'Deactivate' : 'Activate';
+        actions.append(edit, statusForm, deleteForm);
         cell.appendChild(actions);
         return cell;
     }
