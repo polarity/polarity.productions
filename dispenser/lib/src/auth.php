@@ -79,6 +79,13 @@ function set_user(array $user) {
   $_SESSION['user'] = $user;
 }
 
+function post_login_location(string $default = 'index.php'): string {
+  start_app_session();
+  $link_id = $_SESSION['login_return_link_id'] ?? null;
+  unset($_SESSION['login_return_link_id']);
+  return is_int($link_id) && $link_id > 0 ? 'link.php?id=' . $link_id : $default;
+}
+
 function logout() {
   start_app_session();
   $_SESSION = [];

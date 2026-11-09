@@ -16,3 +16,7 @@ actual codes, so those rows can be imported and handed out to users.
 Production incident on 2026-08-27: the `Soft Orbit` import contained 100 valid
 codes plus nine Bandcamp metadata/header rows. The nine invalid rows were removed
 before any code for that release was claimed.
+
+The same issue recurred on 2026-10-30 for `Edge of the Universe`: 100 valid codes
+plus nine metadata/header rows were imported. The invalid rows were again removed
+before any code for the release was claimed.

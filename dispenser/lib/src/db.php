@@ -70,6 +70,25 @@ function ensure_schema() {
     $pdo->exec("ALTER TABLE links ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER url");
   }
 
+  foreach ([
+    ['links', 'video_required_tier', 'ALTER TABLE links ADD COLUMN video_required_tier VARCHAR(255) DEFAULT NULL AFTER youtube_url'],
+    ['links', 'download_label', 'ALTER TABLE links ADD COLUMN download_label VARCHAR(120) DEFAULT NULL AFTER url'],
+    ['links', 'additional_downloads', 'ALTER TABLE links ADD COLUMN additional_downloads JSON AFTER download_label'],
+    ['users', 'updated_at', 'ALTER TABLE users ADD COLUMN updated_at TIMESTAMP NULL DEFAULT NULL AFTER created_at'],
+  ] as [$table, $column, $migration]) {
+    if (table_has_column($pdo, $table, $column)) continue;
+    try {
+      $pdo->exec($migration);
+    } catch (PDOException $e) {
+      if ((int)($e->errorInfo[1] ?? 0) !== 1060) throw $e;
+    }
+  }
+
+  $url_column = $pdo->query("SHOW COLUMNS FROM links LIKE 'url'")->fetch();
+  if ($url_column['Null'] === 'NO') {
+    $pdo->exec("ALTER TABLE links MODIFY url VARCHAR(2048) DEFAULT NULL");
+  }
+
   // Migration: Add content_date to links if it doesn't exist
   if (!table_has_column($pdo, 'links', 'slug')) {
     $pdo->exec("ALTER TABLE links ADD COLUMN slug VARCHAR(191) DEFAULT NULL AFTER title");
@@ -955,6 +974,11 @@ function public_link_path(array $link): string {
     return 'link.php?id=' . rawurlencode((string)$link['id']);
 }
 
+function link_additional_downloads(array $link): array {
+    $downloads = json_decode($link['additional_downloads'] ?? '[]', true);
+    return is_array($downloads) && array_is_list($downloads) ? $downloads : [];
+}
+
 function escape_like_term(string $term): string {
     return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term);
 }
@@ -980,7 +1004,7 @@ function get_links_page(string $search = '', int $page = 1, int $per_page = 24):
             OR l.category LIKE ? ESCAPE '\\\\'
             OR l.required_tier LIKE ? ESCAPE '\\\\'
             OR l.content_date LIKE ? ESCAPE '\\\\'
-            OR l.youtube_url LIKE ? ESCAPE '\\\\'
+            OR (l.video_required_tier IS NULL AND l.youtube_url LIKE ? ESCAPE '\\\\')
             OR l.patreon_post_url LIKE ? ESCAPE '\\\\'
             OR l.blog_post_url LIKE ? ESCAPE '\\\\'
             OR r.name LIKE ? ESCAPE '\\\\'
@@ -1080,18 +1104,19 @@ function release_exists(int $id): bool {
  * Creates a new link in the database.
  * @param string $title
  * @param string $description
- * @param string $url
+ * @param string|null $url
  * @param string $required_tier
  * @param int|null $release_id
  * @param string|null $content_date
  * @return bool
  */
-function create_link(string $title, string $description, string $url, ?string $youtube_url, ?string $patreon_post_url, ?string $blog_post_url, string $category, string $required_tier, ?int $release_id, ?string $content_date = null, ?int $shortlink_id = null, ?string $short_code = null, ?string $short_url = null, ?string $image_path = null, ?string $image_thumb_path = null, ?string $image_original_name = null, ?string $slug = null) {
+function create_link(string $title, string $description, ?string $url, ?string $youtube_url, ?string $patreon_post_url, ?string $blog_post_url, string $category, string $required_tier, ?int $release_id, ?string $content_date = null, ?int $shortlink_id = null, ?string $short_code = null, ?string $short_url = null, ?string $image_path = null, ?string $image_thumb_path = null, ?string $image_original_name = null, ?string $slug = null, ?string $video_required_tier = null, ?string $download_label = null, array $additional_downloads = []) {
     $pdo = get_pdo();
     $slug = $slug !== null && $slug !== '' ? $slug : generate_unique_link_slug($title);
-    $sql = "INSERT INTO links (title, slug, description, url, youtube_url, patreon_post_url, blog_post_url, category, required_tier, release_id, content_date, shortlink_id, short_code, short_url, image_path, image_thumb_path, image_original_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    $downloads_json = $additional_downloads ? json_encode($additional_downloads, JSON_THROW_ON_ERROR) : null;
+    $sql = "INSERT INTO links (title, slug, description, url, youtube_url, patreon_post_url, blog_post_url, category, required_tier, release_id, content_date, shortlink_id, short_code, short_url, image_path, image_thumb_path, image_original_name, video_required_tier, download_label, additional_downloads) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     $stmt = $pdo->prepare($sql);
-    $ok = $stmt->execute([$title, $slug, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $shortlink_id, $short_code, $short_url, $image_path, $image_thumb_path, $image_original_name]);
+    $ok = $stmt->execute([$title, $slug, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $shortlink_id, $short_code, $short_url, $image_path, $image_thumb_path, $image_original_name, $video_required_tier, $download_label, $downloads_json]);
     return $ok ? (int)$pdo->lastInsertId() : false;
 }
 
@@ -1100,7 +1125,7 @@ function create_link(string $title, string $description, string $url, ?string $y
  * @param int $id
  * @param string $title
  * @param string $description
- * @param string $url
+ * @param string|null $url
  * @param string|null $youtube_url
  * @param string|null $patreon_post_url
  * @param string $category
@@ -1109,16 +1134,17 @@ function create_link(string $title, string $description, string $url, ?string $y
  * @param string|null $content_date
  * @return bool
  */
-function update_link(int $id, string $title, string $description, string $url, ?string $youtube_url, ?string $patreon_post_url, ?string $blog_post_url, string $category, string $required_tier, ?int $release_id, ?string $content_date = null, ?int $shortlink_id = null, ?string $short_code = null, ?string $short_url = null, ?string $image_path = null, ?string $image_thumb_path = null, ?string $image_original_name = null): bool {
+function update_link(int $id, string $title, string $description, ?string $url, ?string $youtube_url, ?string $patreon_post_url, ?string $blog_post_url, string $category, string $required_tier, ?int $release_id, ?string $content_date = null, ?int $shortlink_id = null, ?string $short_code = null, ?string $short_url = null, ?string $image_path = null, ?string $image_thumb_path = null, ?string $image_original_name = null, ?string $video_required_tier = null, ?string $download_label = null, array $additional_downloads = []): bool {
     $pdo = get_pdo();
-    $sql = "UPDATE links SET title=?, description=?, url=?, youtube_url=?, patreon_post_url=?, blog_post_url=?, category=?, required_tier=?, release_id=?, content_date=?, shortlink_id=?, short_code=?, short_url=?, image_path=?, image_thumb_path=?, image_original_name=? WHERE id=?";
+    $downloads_json = $additional_downloads ? json_encode($additional_downloads, JSON_THROW_ON_ERROR) : null;
+    $sql = "UPDATE links SET title=?, description=?, url=?, youtube_url=?, patreon_post_url=?, blog_post_url=?, category=?, required_tier=?, release_id=?, content_date=?, shortlink_id=?, short_code=?, short_url=?, image_path=?, image_thumb_path=?, image_original_name=?, video_required_tier=?, download_label=?, additional_downloads=? WHERE id=?";
     $stmt = $pdo->prepare($sql);
-    return $stmt->execute([$title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $shortlink_id, $short_code, $short_url, $image_path, $image_thumb_path, $image_original_name, $id]);
+    return $stmt->execute([$title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $shortlink_id, $short_code, $short_url, $image_path, $image_thumb_path, $image_original_name, $video_required_tier, $download_label, $downloads_json, $id]);
 }
 
 function update_empty_link_blog_post_url(int $id, string $blog_post_url): bool {
     $pdo = get_pdo();
-    $stmt = $pdo->prepare("UPDATE links SET blog_post_url = ? WHERE id = ? AND (blog_post_url IS NULL OR blog_post_url = '')");
+    $stmt = $pdo->prepare("UPDATE links SET blog_post_url = ? WHERE id = ? AND video_required_tier IS NULL AND (blog_post_url IS NULL OR blog_post_url = '')");
     return $stmt->execute([$blog_post_url, $id]) && $stmt->rowCount() > 0;
 }
 

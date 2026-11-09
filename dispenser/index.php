@@ -6,6 +6,7 @@ require __DIR__ . '/lib/src/meta.php';
 ensure_schema();
 $cfg = app_config();
 $user = current_user();
+header('Cache-Control: private, no-store');
 
 const LINKS_PER_PAGE = 24;
 

@@ -65,7 +65,6 @@ function google_get_owner_access_token() {
     $config = app_config();
 
     if (empty($config['google']['owner_refresh_token'])) {
-        echo "<p style='color:red'><strong>Config Error:</strong> 'owner_refresh_token' is missing or empty in config.php</p>";
         return null;
     }
 

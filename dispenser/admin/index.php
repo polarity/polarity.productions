@@ -2,6 +2,7 @@
 require __DIR__ . '/../lib/src/auth.php';
 require __DIR__ . '/../lib/src/db.php';
 require __DIR__ . '/../lib/src/blog_posts.php';
+require __DIR__ . '/../lib/src/link_render.php';
 ensure_schema();
 $cfg = app_config();
 
@@ -65,6 +66,35 @@ function normalize_admin_date(?string $value): ?string {
     return $value;
 }
 
+function normalize_download_label(string $value): ?string {
+    $value = trim($value);
+    if ($value === '') return null;
+    if (!preg_match('/\A[^\r\n]{1,120}\z/u', $value)) {
+        throw new InvalidArgumentException('Download labels must fit on one line and contain up to 120 characters.');
+    }
+    return $value;
+}
+
+function parse_admin_downloads(string $value): array {
+    $rows = json_decode($value);
+    if (!is_array($rows)) {
+        throw new InvalidArgumentException('Invalid additional downloads.');
+    }
+
+    $downloads = [];
+    foreach ($rows as $row) {
+        if (!is_string($row->label ?? null) || !is_string($row->url ?? null)) {
+            throw new InvalidArgumentException('Enter a label and URL for each additional download.');
+        }
+        $label = normalize_download_label($row->label);
+        if ($label === null) {
+            throw new InvalidArgumentException('Enter a label for each additional download.');
+        }
+        $downloads[] = ['label' => $label, 'url' => normalize_admin_url($row->url, true)];
+    }
+    return $downloads;
+}
+
 function normalize_admin_category(string $value, array $allowed): string {
     if (!in_array($value, $allowed, true)) {
         throw new InvalidArgumentException('Choose a valid category.');
@@ -79,6 +109,16 @@ function normalize_admin_tier(string $value, array $allowed): string {
         }
     }
     throw new InvalidArgumentException('Choose a valid required tier.');
+}
+
+function validate_gated_video_fields(string $video_id, array $fields): void {
+    foreach ($fields as $label => $value) {
+        $text = (string)$value;
+        $decoded = rawurldecode(html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if (str_contains($text, $video_id) || str_contains($decoded, $video_id)) {
+            throw new InvalidArgumentException($label . ' contains the gated YouTube video ID. Keep the video URL in the YouTube URL field.');
+        }
+    }
 }
 
 function normalize_admin_delivery_type(?string $value): string {
@@ -189,7 +229,10 @@ function admin_link_editor_data(array $link, ?array $tag_names = null): array {
         'is_active' => (int)($link['is_active'] ?? 1),
         'description' => (string)($link['description'] ?? ''),
         'url' => (string)($link['url'] ?? ''),
+        'download_label' => (string)($link['download_label'] ?? ''),
+        'additional_downloads' => link_additional_downloads($link),
         'youtube_url' => (string)($link['youtube_url'] ?? ''),
+        'video_required_tier' => (string)($link['video_required_tier'] ?? ''),
         'patreon_post_url' => (string)($link['patreon_post_url'] ?? ''),
         'blog_post_url' => (string)($link['blog_post_url'] ?? ''),
         'content_date' => (string)($link['content_date'] ?? ''),
@@ -486,7 +529,7 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['match_blog_posts
         $msg = 'Blog matching unavailable. ' . implode(' ', $blog_index['errors']);
     } else {
         foreach (get_all_links() as $link) {
-            if (!empty($link['blog_post_url'])) {
+            if (!empty($link['blog_post_url']) || isset($link['video_required_tier'])) {
                 $blog_stats['unchanged']++;
                 continue;
             }
@@ -520,9 +563,22 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
     $active_tab = 'links';
     $uploaded_image = null;
     try {
+        $link_id = null;
+        $existing_link = null;
+        if (!empty($_POST['link_id'])) {
+            $link_id = filter_var($_POST['link_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if (!$link_id) {
+                throw new InvalidArgumentException('Invalid link ID.');
+            }
+            $existing_link = get_link_by_id($link_id);
+        }
         $title = trim($_POST['new_link_title']);
         $description = trim($_POST['new_link_desc'] ?? '');
-        $url = normalize_admin_url($_POST['new_link_url'] ?? '', true);
+        $url = normalize_admin_url($_POST['new_link_url'] ?? '');
+        $download_label = $url === null ? null : normalize_download_label($_POST['new_link_download_label'] ?? $existing_link['download_label'] ?? '');
+        $additional_downloads = isset($_POST['new_link_downloads'])
+            ? parse_admin_downloads($_POST['new_link_downloads'])
+            : link_additional_downloads($existing_link ?: []);
         $release_id = normalize_release_id($_POST['link_release_id'] ?? null);
         $youtube_url = normalize_admin_url($_POST['new_link_youtube_url'] ?? '', false);
         $patreon_post_url = normalize_admin_url($_POST['new_link_patreon_url'] ?? '', false);
@@ -530,8 +586,11 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
         $content_date = normalize_admin_date($_POST['new_link_date'] ?? null);
         $category = normalize_admin_category($_POST['new_link_category'] ?? 'Project', $link_categories);
         $required_tier = normalize_admin_tier(trim($_POST['new_link_tier'] ?? ''), $link_required_tiers);
+        $video_tier_input = trim($_POST['new_link_video_tier'] ?? '');
+        $video_required_tier = $video_tier_input === '' ? null : normalize_admin_tier($video_tier_input, $link_required_tiers);
+        $video_id = extract_youtube_video_id($youtube_url);
         $delivery_type = normalize_admin_delivery_type($_POST['shortlink_delivery_type'] ?? 'redirect');
-        $short_code = normalize_short_code_value($_POST['shortlink_code'] ?? null);
+        $short_code = $url === null ? null : normalize_short_code_value($_POST['shortlink_code'] ?? null);
         $tag_input = $_POST['new_link_tags'] ?? '';
         $tag_names = parse_admin_tags(is_string($tag_input) ? $tag_input : '');
         $blog_match_notice = '';
@@ -540,9 +599,33 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
             throw new InvalidArgumentException('Title is required.');
         }
 
+        if ($video_id === null && (($url === null && !$additional_downloads) || $video_required_tier !== null)) {
+            throw new InvalidArgumentException($video_required_tier !== null
+                ? 'Enter a valid YouTube video URL to require a video tier.'
+                : 'Enter a download URL or a valid YouTube video URL.');
+        }
+
+        if ($video_required_tier !== null) {
+            validate_gated_video_fields($video_id, [
+                'Title' => $title,
+                'Description' => $description,
+                'Download URL' => $url,
+                'Download label' => $download_label,
+                'Patreon Post URL' => $patreon_post_url,
+                'Blog Post URL' => $blog_post_url,
+                'Short Link Code' => $short_code,
+            ]);
+            foreach ($additional_downloads as $download) {
+                validate_gated_video_fields($video_id, [
+                    'Additional download URL' => $download['url'],
+                    'Additional download label' => $download['label'],
+                ]);
+            }
+        }
+
         $uploaded_image = process_link_image_upload('new_link_image');
 
-        if ($blog_post_url === null) {
+        if ($blog_post_url === null && $video_required_tier === null) {
             $blog_index = blog_build_post_index();
             $blog_match = blog_match_post_for_link($blog_index, $youtube_url, $patreon_post_url);
             if ($blog_match['status'] === 'matched' && !empty($blog_match['post']['url'])) {
@@ -553,24 +636,34 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
             }
         }
 
-        if (!empty($_POST['link_id'])) {
-            $link_id = filter_var($_POST['link_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            if (!$link_id) {
-                throw new InvalidArgumentException('Invalid link ID.');
-            }
-
-            $existing_link = get_link_by_id((int)$link_id);
-
+        if ($link_id !== null) {
             if (!$existing_link) {
                 $msg = "Error updating link. Link not found.";
                 if (is_admin_ajax_request()) {
                     admin_json_response(['ok' => false, 'message' => $msg], 404);
                 }
             } else {
+                if (isset($existing_link['video_required_tier']) && !isset($_POST['new_link_video_tier'])) {
+                    throw new InvalidArgumentException('Reload the link editor before changing a gated video.');
+                }
+                if ($video_required_tier !== null) {
+                    validate_gated_video_fields($video_id, ['Public page slug' => $existing_link['slug']]);
+                    if (!isset($existing_link['video_required_tier'])) {
+                        $blog_match_notice .= ' Review any previously shared links to this video.';
+                    }
+                }
+
+                $old_target_is_video = $video_required_tier !== null
+                    && extract_youtube_video_id($existing_link['url']) === $video_id;
+                if ($old_target_is_video && !empty($existing_link['short_url'])
+                    && in_array($existing_link['short_url'], [$url, ...array_column($additional_downloads, 'url')], true)) {
+                    throw new InvalidArgumentException('The old short link points to the gated video. Remove it from the download URLs.');
+                }
+                $shortlink_source = $url === null || $old_target_is_video ? [] : $existing_link;
                 $short_meta = [
-                    'shortlink_id' => $existing_link['shortlink_id'] ?? null,
-                    'short_code' => $existing_link['short_code'] ?? null,
-                    'short_url' => $existing_link['short_url'] ?? null,
+                    'shortlink_id' => $shortlink_source['shortlink_id'] ?? null,
+                    'short_code' => $shortlink_source['short_code'] ?? null,
+                    'short_url' => $shortlink_source['short_url'] ?? null,
                     'delivery_type' => $delivery_type,
                     'created' => false,
                 ];
@@ -596,11 +689,15 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                     $image_meta = $uploaded_image;
                 }
 
-                if ($shortener_enabled) {
-                    $short_meta = ensure_link_shortlink($existing_link, $title, $url, $delivery_type, $short_code);
+                if ($video_required_tier !== null && (!$shortener_enabled || $short_code === null)) {
+                    validate_gated_video_fields($video_id, ['Existing short link' => $short_meta['short_url']]);
                 }
 
-                if (update_link((int)$link_id, $title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name'])) {
+                if ($shortener_enabled && $url !== null) {
+                    $short_meta = ensure_link_shortlink($shortlink_source, $title, $url, $delivery_type, $short_code);
+                }
+
+                if (update_link($link_id, $title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name'], $video_required_tier, $download_label, $additional_downloads)) {
                     if (!empty($short_meta['shortlink_id']) && !empty($short_meta['short_code']) && !empty($short_meta['short_url'])) {
                         sync_links_for_shortlink((int)$short_meta['shortlink_id'], (string)$short_meta['short_code'], (string)$short_meta['short_url']);
                     }
@@ -634,8 +731,11 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                 'image_original_name' => null,
             ];
 
-            if ($shortener_enabled) {
+            if ($shortener_enabled && $url !== null) {
                 $existing_shortlink_source = get_link_by_url_with_shortlink($url);
+                if ($video_required_tier !== null && $short_code === null) {
+                    validate_gated_video_fields($video_id, ['Existing short link' => $existing_shortlink_source['short_url'] ?? null]);
+                }
                 if ($existing_shortlink_source) {
                     $short_meta = ensure_link_shortlink($existing_shortlink_source, $title, $url, $delivery_type, $short_code);
                 } else {
@@ -643,7 +743,7 @@ else if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['new_link_title'
                 }
             }
 
-            $created = create_link($title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name']);
+            $created = create_link($title, $description, $url, $youtube_url, $patreon_post_url, $blog_post_url, $category, $required_tier, $release_id, $content_date, $short_meta['shortlink_id'], $short_meta['short_code'], $short_meta['short_url'], $image_meta['image_path'], $image_meta['image_thumb_path'], $image_meta['image_original_name'], video_required_tier: $video_required_tier, download_label: $download_label, additional_downloads: $additional_downloads);
             if ($created) {
                 if (!empty($short_meta['shortlink_id']) && !empty($short_meta['short_code']) && !empty($short_meta['short_url'])) {
                     sync_links_for_shortlink((int)$short_meta['shortlink_id'], (string)$short_meta['short_code'], (string)$short_meta['short_url']);
@@ -927,6 +1027,10 @@ foreach ($counts as $c) {
     textarea { min-height: 160px; resize: vertical; line-height: 1.45; }
     input[type=file]{display:block;margin-top:8px; padding: 0; border: 0;}
     .field-help{margin:8px 0 0;font-size:.9rem;color:var(--muted)}
+    .admin-downloads{display:grid;gap:10px}
+    .admin-download-row{display:grid;gap:8px;align-items:end}
+    @media(min-width:600px){.admin-download-row{grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto}}
+    .admin-downloads .btn{justify-self:start}
     .checkbox-label{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--muted)}
     .checkbox-label input{width:auto}
     .link-image-preview{margin-top:10px;max-width:240px;aspect-ratio:16/9;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg)}
@@ -1270,8 +1374,26 @@ foreach ($counts as $c) {
                         <p class="field-help">Supports simple markdown: # Heading, ## Heading, **bold**, [text](https://example.com), and - bullet.</p>
                     </div>
                     <div>
-                        <label for="new_link_url">URL</label>
-                        <input id="new_link_url" name="new_link_url" type="url" required>
+                        <label for="new_link_url">Primary Download or Destination URL</label>
+                        <input id="new_link_url" name="new_link_url" type="url">
+                        <p class="field-help">Short links apply to this URL.</p>
+                    </div>
+                    <div>
+                        <label for="new_link_download_label">Primary Button Label (Optional)</label>
+                        <input id="new_link_download_label" name="new_link_download_label" type="text" maxlength="120" placeholder="Download">
+                    </div>
+                    <div class="admin-downloads" role="group" aria-label="Additional downloads">
+                        <strong>Additional Downloads</strong>
+                        <div class="admin-downloads" id="linkAdditionalDownloads"></div>
+                        <button type="button" class="btn small admin-secondary-button" id="linkAddDownload">Add Download</button>
+                        <p class="field-help">All downloads use the same tier. Additional downloads use the URLs entered here.</p>
+                        <template id="linkDownloadTemplate">
+                            <div class="admin-download-row">
+                                <label>Button Label <input type="text" data-download-label maxlength="120" required></label>
+                                <label>Download URL <input type="url" data-download-url maxlength="2048" required></label>
+                                <button type="button" class="btn small admin-secondary-button" data-remove-download>Remove</button>
+                            </div>
+                        </template>
                     </div>
                     <div>
                         <label for="link_short_status">Short Link Code</label>
@@ -1298,9 +1420,19 @@ foreach ($counts as $c) {
                         <input id="new_link_youtube_url" name="new_link_youtube_url" type="url">
                     </div>
                     <div>
+                        <label for="new_link_video_tier">Video Access</label>
+                        <select id="new_link_video_tier" name="new_link_video_tier">
+                            <option value="">Public</option>
+                            <?php foreach ($link_required_tiers as $tier): ?>
+                                <option value="<?= htmlspecialchars($tier) ?>"><?= htmlspecialchars($tier) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <p class="field-help">Free requires a login. Use an unlisted video and review any old short links or public posts that share its URL.</p>
+                    </div>
+                    <div>
                         <label for="new_link_image">Image Override (Optional)</label>
                         <input id="new_link_image" name="new_link_image" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-                        <p class="muted" style="margin: 8px 0 0;">Images are cropped to 16:9 and override the YouTube preview image.</p>
+                        <p class="muted" style="margin: 8px 0 0;">Images are cropped to 16:9. Locked videos use this image or a lock screen.</p>
                         <div class="link-image-preview" id="link_image_preview" hidden>
                             <img id="link_image_preview_img" src="" alt="">
                         </div>
@@ -1316,7 +1448,7 @@ foreach ($counts as $c) {
                     <div>
                         <label for="new_link_blog_url">Blog Post URL (Optional)</label>
                         <input id="new_link_blog_url" name="new_link_blog_url" type="url">
-                        <p class="field-help">Leave empty to auto-match from YouTube or Patreon when saving.</p>
+                        <p class="field-help">Public videos can auto-match from YouTube or Patreon. Only add a blog URL to a gated video if the post keeps the video URL private.</p>
                     </div>
                     <div>
                         <label for="new_link_date">Content Date (Optional)</label>
@@ -1341,7 +1473,7 @@ foreach ($counts as $c) {
                         <p class="field-help">Use commas to group links by reusable admin tags. Start typing an existing tag to reuse it.</p>
                     </div>
                     <div>
-                        <label for="new_link_tier">Required Tier</label>
+                        <label for="new_link_tier">Download or Destination Tier</label>
                         <select id="new_link_tier" name="new_link_tier" required>
                             <?php foreach ($link_required_tiers as $tier): ?>
                                 <option value="<?= htmlspecialchars($tier) ?>" <?= $tier === 'Gold' ? 'selected' : '' ?>><?= htmlspecialchars($tier) ?></option>
@@ -1510,6 +1642,9 @@ function openTab(tabName) {
     const shortStatus = document.getElementById('link_short_status');
     const shortStatusHelp = document.getElementById('link_short_status_help');
     const deliveryTypeField = document.getElementById('shortlink_delivery_type');
+    const additionalDownloads = document.getElementById('linkAdditionalDownloads');
+    const downloadTemplate = document.getElementById('linkDownloadTemplate');
+    const addDownloadButton = document.getElementById('linkAddDownload');
     const publicField = document.getElementById('link_public_page_field');
     const publicInput = document.getElementById('link_public_page');
     const publicAnchor = document.getElementById('link_public_page_anchor');
@@ -1887,6 +2022,21 @@ function openTab(tabName) {
         }
     }
 
+    function addDownloadRow(download) {
+        const row = downloadTemplate.content.firstElementChild.cloneNode(true);
+        const label = row.querySelector('[data-download-label]');
+        label.value = download?.label ?? '';
+        row.querySelector('[data-download-url]').value = download?.url ?? '';
+        row.querySelector('[data-remove-download]').addEventListener('click', () => {
+            row.remove();
+            addDownloadButton.focus();
+        });
+        additionalDownloads.appendChild(row);
+        return label;
+    }
+
+    addDownloadButton.addEventListener('click', () => addDownloadRow().focus());
+
     function openEditor(mode, id) {
         const link = mode === 'edit' ? links[String(id)] : null;
         if (mode === 'edit' && !link) return false;
@@ -1900,7 +2050,11 @@ function openTab(tabName) {
         setValue('new_link_title', link ? link.title : '');
         setValue('new_link_desc', link ? link.description : '');
         setValue('new_link_url', link ? link.url : '');
+        setValue('new_link_download_label', link ? link.download_label : '');
+        additionalDownloads.replaceChildren();
+        (link?.additional_downloads ?? []).forEach(addDownloadRow);
         setValue('new_link_youtube_url', link ? link.youtube_url : '');
+        setValue('new_link_video_tier', link ? link.video_required_tier : '');
         setValue('new_link_patreon_url', link ? link.patreon_post_url : '');
         setValue('new_link_blog_url', link ? link.blog_post_url : '');
         setValue('new_link_date', link ? link.content_date : '');
@@ -1939,9 +2093,15 @@ function openTab(tabName) {
         setText(saveStatus, 'Saving...');
 
         try {
+            const body = new FormData(form);
+            const downloads = Array.from(additionalDownloads.children, row => ({
+                label: row.querySelector('[data-download-label]').value,
+                url: row.querySelector('[data-download-url]').value,
+            }));
+            body.set('new_link_downloads', JSON.stringify(downloads));
             const response = await fetch(window.location.href, {
                 method: 'POST',
-                body: new FormData(form),
+                body,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
                 credentials: 'same-origin',
             });

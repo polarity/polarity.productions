@@ -6,6 +6,7 @@ require __DIR__ . '/lib/src/meta.php';
 ensure_schema();
 $cfg = app_config();
 $user = current_user();
+header('Cache-Control: private, no-store');
 
 $slug = trim(substr((string)($_GET['slug'] ?? ''), 0, 191));
 $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -23,7 +24,7 @@ if (($_GET['partial'] ?? '') === 'detail') {
     exit;
 }
 
-$thumb = $link ? link_thumbnail_url($link, './') : null;
+$thumb = $link ? link_thumbnail_url($link) : null;
 $meta = $link ? [
     'title' => (string)$link['title'] . ' - Polarity Dispenser',
     'description' => meta_normalize_description($link['description'] ?? '', 'A Polarity Dispenser download link.'),

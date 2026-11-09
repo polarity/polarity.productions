@@ -127,6 +127,11 @@ function user_can_access_link(?array $user, array $link): bool {
         && $hierarchy[$user_tier] >= $hierarchy[$required_tier];
 }
 
+function user_can_watch_video(?array $user, array $link): bool {
+    $video_tier = $link['video_required_tier'] ?? null;
+    return $video_tier === null || ($user !== null && user_can_access_link($user, ['required_tier' => $video_tier]));
+}
+
 function locked_upgrade_url(array $cfg, ?array $user): string {
     $locked_url = 'https://www.patreon.com/cw/polarity_music/membership';
     if (isset($user['auth_provider']) && $user['auth_provider'] === 'youtube') {
@@ -150,37 +155,38 @@ function extract_youtube_video_id(?string $url): ?string {
     if ($url === '') return null;
 
     $parts = parse_url($url);
-    if (!$parts || empty($parts['host'])) return null;
+    if (!$parts || empty($parts['host']) || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)) return null;
 
     $host = strtolower($parts['host']);
     $path = $parts['path'] ?? '';
     $video_id = null;
 
-    if (strpos($host, 'youtu.be') !== false) {
+    if ($host === 'youtu.be' || $host === 'www.youtu.be') {
         $video_id = trim($path, '/');
-    } elseif (strpos($host, 'youtube.com') !== false || strpos($host, 'youtube-nocookie.com') !== false) {
+    } elseif (preg_match('/(?:^|\.)youtube(?:-nocookie)?\.com\z/', $host)) {
         if ($path === '/watch' && !empty($parts['query'])) {
             parse_str($parts['query'], $query);
             $video_id = $query['v'] ?? null;
-        } elseif (preg_match('#^/(embed|shorts|live)/([^/?#]+)#', $path, $matches)) {
-            $video_id = $matches[2];
+        } elseif (preg_match('~^/(?:embed|shorts|live)/([^/]+)/?\z~', $path, $matches)) {
+            $video_id = $matches[1];
         }
     }
 
-    if (!$video_id || !preg_match('/^[A-Za-z0-9_-]{6,20}$/', $video_id)) {
+    if (!is_string($video_id) || !preg_match('/^[A-Za-z0-9_-]{11}\z/', $video_id)) {
         return null;
     }
 
     return $video_id;
 }
 
-function link_thumbnail_url(array $link, string $assetPrefix = './'): ?string {
-    $youtube_id = extract_youtube_video_id($link['youtube_url'] ?? null);
-
+function link_thumbnail_url(array $link, bool $can_watch_gated_video = false): ?string {
     if (!empty($link['image_thumb_path'])) {
-        return $assetPrefix . ltrim((string)$link['image_thumb_path'], '/');
+        return './' . ltrim((string)$link['image_thumb_path'], '/');
     }
 
+    if (isset($link['video_required_tier']) && !$can_watch_gated_video) return null;
+
+    $youtube_id = extract_youtube_video_id($link['youtube_url'] ?? null);
     if ($youtube_id) {
         return 'https://img.youtube.com/vi/' . rawurlencode($youtube_id) . '/hqdefault.jpg';
     }
@@ -188,14 +194,27 @@ function link_thumbnail_url(array $link, string $assetPrefix = './'): ?string {
     return null;
 }
 
-function render_link_media(array $link, string $assetPrefix = './'): string {
-    $youtube_id = extract_youtube_video_id($link['youtube_url'] ?? null);
-    $thumb = link_thumbnail_url($link, $assetPrefix);
+function render_link_media(array $link, bool $can_watch_video, ?array $user, array $cfg): string {
+    $thumb = link_thumbnail_url($link, $can_watch_video);
+
+    if (!$can_watch_video) {
+        $cta = $user === null ? 'Log in to watch' : 'Upgrade to watch';
+        $url = $user === null ? './login.php?link_id=' . (int)$link['id'] : locked_upgrade_url($cfg, $user);
+        $tier_label = 'Video tier: ' . $link['video_required_tier'];
+        return '<a class="link-media video-locked" href="' . h($url) . '"'
+            . ' aria-label="' . h($cta . '. ' . $tier_label) . '">'
+            . ($thumb ? '<img src="' . h($thumb) . '" alt="">' : '')
+            . '<span class="media-lock" aria-hidden="true">'
+            . '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
+            . '</span><span class="video-lock-tooltip" aria-hidden="true">'
+            . h($tier_label) . '<br>' . h($cta) . '</span></a>';
+    }
 
     if (!$thumb) return '';
 
+    $youtube_id = extract_youtube_video_id($link['youtube_url'] ?? null);
     $attrs = $youtube_id
-        ? ' href="' . h($link['youtube_url']) . '" data-youtube-id="' . h($youtube_id) . '" data-youtube-url="' . h($link['youtube_url']) . '" data-video-title="' . h($link['title'] ?? 'YouTube video') . '"'
+        ? ' href="' . h($link['youtube_url']) . '" data-youtube-id="' . h($youtube_id) . '" data-youtube-url="' . h($link['youtube_url']) . '" data-video-title="' . h($link['title'] ?? 'YouTube video') . '" aria-label="Play ' . h($link['title'] ?? 'YouTube video') . '"'
         : ' aria-hidden="true"';
     $tag = $youtube_id ? 'a' : 'div';
     $closeTag = $youtube_id ? 'a' : 'div';
@@ -207,10 +226,10 @@ function render_link_media(array $link, string $assetPrefix = './'): string {
         . '</' . $closeTag . '>';
 }
 
-function link_external_meta_links(array $link): array {
+function link_external_meta_links(array $link, bool $can_watch_video): array {
     $links = [];
 
-    if (!empty($link['youtube_url'])) {
+    if ($can_watch_video && !empty($link['youtube_url'])) {
         $links[] = ['label' => 'Youtube', 'url' => (string)$link['youtube_url']];
     }
     if (!empty($link['patreon_post_url'])) {
@@ -223,13 +242,25 @@ function link_external_meta_links(array $link): array {
     return $links;
 }
 
+function link_download_actions(array $link): array {
+    $downloads = link_additional_downloads($link);
+    if (!empty($link['url'])) {
+        array_unshift($downloads, [
+            'label' => $link['download_label'] ?? link_action_label($link),
+            'url' => !empty($link['short_url']) ? $link['short_url'] : $link['url'],
+        ]);
+    }
+    return $downloads;
+}
+
 function render_link_article(array $link, ?array $user, array $cfg, string $mode = 'list'): string {
-    $is_unlocked = user_can_access_link($user, $link);
+    $downloads = link_download_actions($link);
+    $is_unlocked = !$downloads || user_can_access_link($user, $link);
+    $can_watch_video = user_can_watch_video($user, $link);
     $desc = (string)($link['description'] ?? '');
-    $target_url = !empty($link['short_url']) ? $link['short_url'] : $link['url'];
-    $media_html = render_link_media($link);
+    $media_html = render_link_media($link, $can_watch_video, $user, $cfg);
     $detail_url = public_link_path($link);
-    $external_links = link_external_meta_links($link);
+    $external_links = link_external_meta_links($link, $can_watch_video);
 
     ob_start();
     ?>
@@ -261,26 +292,31 @@ function render_link_article(array $link, ?array $user, array $cfg, string $mode
                 <?php endforeach; ?>
             </div>
         </div>
+        <?php if ($downloads): ?>
         <div class="link-side">
             <span class="tier-label muted"><?= h($link['required_tier']) ?></span>
-            <?php if ($is_unlocked): ?>
-                <a href="<?= h($target_url) ?>" class="btn" target="_blank" rel="noopener noreferrer"><?= h(link_action_label($link)) ?></a>
-            <?php else: ?>
+            <?php if (!$is_unlocked): ?>
                 <a href="<?= h(locked_upgrade_url($cfg, $user)) ?>" class="btn" title="Subscribe to unlock this item">Subscribe</a>
+            <?php elseif (count($downloads) > 1): ?>
+                <a href="<?= h($detail_url) ?>" class="btn" data-detail-link>View downloads</a>
+            <?php else: ?>
+                <a href="<?= h($downloads[0]['url']) ?>" class="btn" target="_blank" rel="noopener noreferrer"><?= h($downloads[0]['label']) ?></a>
             <?php endif; ?>
         </div>
+        <?php endif; ?>
     </article>
     <?php
     return ob_get_clean();
 }
 
 function render_link_detail_article(array $link, ?array $user, array $cfg): string {
-    $is_unlocked = user_can_access_link($user, $link);
+    $downloads = link_download_actions($link);
+    $is_unlocked = !$downloads || user_can_access_link($user, $link);
+    $can_watch_video = user_can_watch_video($user, $link);
     $is_free = strtolower(trim((string)$link['required_tier'])) === 'free';
     $desc = (string)($link['description'] ?? '');
-    $target_url = !empty($link['short_url']) ? $link['short_url'] : $link['url'];
-    $media_html = render_link_media($link);
-    $external_links = link_external_meta_links($link);
+    $media_html = render_link_media($link, $can_watch_video, $user, $cfg);
+    $external_links = link_external_meta_links($link, $can_watch_video);
 
     ob_start();
     ?>
@@ -311,6 +347,7 @@ function render_link_detail_article(array $link, ?array $user, array $cfg): stri
             <?php endforeach; ?>
         </div>
 
+        <?php if ($downloads): ?>
         <div class="link-detail-actions">
             <span class="tier-label muted"><?= h($link['required_tier']) ?></span>
             <div class="link-detail-action-buttons">
@@ -319,12 +356,18 @@ function render_link_detail_article(array $link, ?array $user, array $cfg): stri
                     <a href="https://www.paypal.me/polaritymusic" class="btn support" target="_blank" rel="noopener noreferrer">Donate</a>
                     <a href="https://www.patreon.com/cw/polarity_music" class="btn support" target="_blank" rel="noopener noreferrer">Subscribe</a>
                 <?php endif; ?>
-                <a href="<?= h($target_url) ?>" class="btn" target="_blank" rel="noopener noreferrer"><?= h(link_action_label($link)) ?></a>
+                <?php foreach ($downloads as $download): ?>
+                    <a href="<?= h($download['url']) ?>" class="btn" target="_blank" rel="noopener noreferrer"><?= h($download['label']) ?></a>
+                <?php endforeach; ?>
             <?php else: ?>
+                <?php foreach ($downloads as $download): ?>
+                    <button type="button" class="btn" disabled><?= h($download['label']) ?></button>
+                <?php endforeach; ?>
                 <a href="<?= h(locked_upgrade_url($cfg, $user)) ?>" class="btn" title="Subscribe to unlock this item">Subscribe</a>
             <?php endif; ?>
             </div>
         </div>
+        <?php endif; ?>
     </article>
     <?php
     return ob_get_clean();

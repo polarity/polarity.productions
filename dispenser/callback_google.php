@@ -69,5 +69,5 @@ if ($user['tier'] !== $tierName) {
 // Set Session
 set_user($user);
 
-header('Location: index.php');
+header('Location: ' . post_login_location());
 exit;

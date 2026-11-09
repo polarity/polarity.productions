@@ -54,5 +54,5 @@ update_user_tier((int)$user['id'], $profile['tier'] ?? null);
 $user['tier'] = $profile['tier'] ?? null;
 set_user($user);
 
-header('Location: ./');
+header('Location: ' . post_login_location('./'));
 exit;

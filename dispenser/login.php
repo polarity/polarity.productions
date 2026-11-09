@@ -3,9 +3,12 @@ require_once __DIR__ . '/lib/src/auth.php';
 require_once __DIR__ . '/lib/src/auth_google.php';
 require_once __DIR__ . '/lib/src/meta.php';
 
-// If user is already logged in, redirect to index
-if (current_user()) {
-    header('Location: index.php');
+$user = current_user();
+$link_id = filter_input(INPUT_GET, 'link_id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$_SESSION['login_return_link_id'] = $link_id ?: null;
+
+if ($user) {
+    header('Location: ' . post_login_location());
     exit;
 }
 
