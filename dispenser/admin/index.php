@@ -29,7 +29,7 @@ $shortener_enabled = shortener_is_enabled();
 $github_files = [];
 $github_repo = '';
 $github_path = '';
-$link_categories = ['Link', 'Course', 'Project', 'Preset', 'Samples', 'Scripts', 'Video'];
+$link_categories = ['Link', 'Course', 'Project', 'Preset', 'Samples', 'Scripts', 'Video', 'Software'];
 $link_required_tiers = ['Free', 'Basic Support', 'Polarity Squad', 'Premium', 'Gold', 'Gold Club'];
 $shortlink_delivery_types = ['redirect' => 'Redirect', 'download' => 'Download'];
 
@@ -436,7 +436,8 @@ function process_link_image_upload(string $fieldName): ?array {
     $imageName = $basename . '.jpg';
     $thumbName = $basename . '-thumb.jpg';
 
-    save_resized_image($file['tmp_name'], $baseDir . '/' . $imageName, $info['mime'], 960, 540);
+    $scale = min(100, intdiv($info[0], 16), intdiv($info[1], 9));
+    save_resized_image($file['tmp_name'], $baseDir . '/' . $imageName, $info['mime'], 16 * $scale, 9 * $scale);
     save_resized_image($file['tmp_name'], $baseDir . '/' . $thumbName, $info['mime'], 480, 270);
 
     return [

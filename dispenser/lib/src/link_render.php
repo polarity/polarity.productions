@@ -179,23 +179,31 @@ function extract_youtube_video_id(?string $url): ?string {
     return $video_id;
 }
 
-function link_thumbnail_url(array $link, bool $can_watch_gated_video = false): ?string {
-    if (!empty($link['image_thumb_path'])) {
-        return './' . ltrim((string)$link['image_thumb_path'], '/');
+function link_thumbnail_url(array $link, bool $can_watch_gated_video = false, bool $detail = false): ?string {
+    $thumb = $link['image_thumb_path'] ?? null;
+    $full = $link['image_path'] ?? null;
+    $local = $detail ? ($full ?: $thumb) : ($thumb ?: $full);
+    if ($local) {
+        return './' . ltrim($local, '/');
     }
 
     if (isset($link['video_required_tier']) && !$can_watch_gated_video) return null;
 
     $youtube_id = extract_youtube_video_id($link['youtube_url'] ?? null);
     if ($youtube_id) {
-        return 'https://img.youtube.com/vi/' . rawurlencode($youtube_id) . '/hqdefault.jpg';
+        return 'https://img.youtube.com/vi/' . rawurlencode($youtube_id)
+            . ($detail ? '/maxresdefault.jpg' : '/hqdefault.jpg');
     }
 
     return null;
 }
 
-function render_link_media(array $link, bool $can_watch_video, ?array $user, array $cfg): string {
-    $thumb = link_thumbnail_url($link, $can_watch_video);
+function render_link_media(array $link, bool $can_watch_video, ?array $user, array $cfg, bool $detail = false): string {
+    $src = link_thumbnail_url($link, $can_watch_video, $detail);
+    $fallback = $detail ? link_thumbnail_url($link, $can_watch_video) : null;
+    $image = $src ? '<img src="' . h($src) . '" alt=""'
+        . ($fallback && $fallback !== $src ? ' data-preview-fallback="' . h($fallback) . '"' : '')
+        . '>' : '';
 
     if (!$can_watch_video) {
         $cta = $user === null ? 'Log in to watch' : 'Upgrade to watch';
@@ -203,14 +211,14 @@ function render_link_media(array $link, bool $can_watch_video, ?array $user, arr
         $tier_label = 'Video tier: ' . $link['video_required_tier'];
         return '<a class="link-media video-locked" href="' . h($url) . '"'
             . ' aria-label="' . h($cta . '. ' . $tier_label) . '">'
-            . ($thumb ? '<img src="' . h($thumb) . '" alt="">' : '')
+            . $image
             . '<span class="media-lock" aria-hidden="true">'
             . '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
             . '</span><span class="video-lock-tooltip" aria-hidden="true">'
             . h($tier_label) . '<br>' . h($cta) . '</span></a>';
     }
 
-    if (!$thumb) return '';
+    if (!$image) return '';
 
     $youtube_id = extract_youtube_video_id($link['youtube_url'] ?? null);
     $attrs = $youtube_id
@@ -221,7 +229,7 @@ function render_link_media(array $link, bool $can_watch_video, ?array $user, arr
     $play = $youtube_id ? '<span class="media-play" aria-hidden="true"></span>' : '';
 
     return '<' . $tag . ' class="link-media" ' . $attrs . '>'
-        . '<img src="' . h($thumb) . '" alt="">'
+        . $image
         . $play
         . '</' . $closeTag . '>';
 }
@@ -315,7 +323,7 @@ function render_link_detail_article(array $link, ?array $user, array $cfg): stri
     $can_watch_video = user_can_watch_video($user, $link);
     $is_free = strtolower(trim((string)$link['required_tier'])) === 'free';
     $desc = (string)($link['description'] ?? '');
-    $media_html = render_link_media($link, $can_watch_video, $user, $cfg);
+    $media_html = render_link_media($link, $can_watch_video, $user, $cfg, detail: true);
     $external_links = link_external_meta_links($link, $can_watch_video);
 
     ob_start();

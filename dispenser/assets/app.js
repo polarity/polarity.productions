@@ -13,6 +13,21 @@ document.addEventListener('DOMContentLoaded', function() {
 
     if (!appContent) return;
 
+    function usePreviewFallback(image) {
+        if (!image.dataset.previewFallback || !image.complete || image.naturalWidth > 120) return;
+        const fallback = image.dataset.previewFallback;
+        delete image.dataset.previewFallback;
+        image.src = fallback;
+    }
+
+    function handlePreviewLoad(event) {
+        if (event.target instanceof HTMLImageElement) usePreviewFallback(event.target);
+    }
+
+    appContent.addEventListener('load', handlePreviewLoad, true);
+    appContent.addEventListener('error', handlePreviewLoad, true);
+    appContent.querySelectorAll('img[data-preview-fallback]').forEach(usePreviewFallback);
+
     if ('scrollRestoration' in window.history) {
         window.history.scrollRestoration = 'manual';
     }

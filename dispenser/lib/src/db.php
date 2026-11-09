@@ -100,9 +100,11 @@ function ensure_schema() {
     $pdo->exec("ALTER TABLE links ADD COLUMN content_date DATE DEFAULT NULL AFTER release_id");
   }
 
-  try {
-    $pdo->exec("ALTER TABLE links MODIFY category ENUM('Link','Course','Project','Preset','Samples','Scripts','Video') NOT NULL DEFAULT 'Link'");
-  } catch (Exception $e) {}
+  $category_type = "enum('Link','Course','Project','Preset','Samples','Scripts','Video','Software')";
+  $category_column = $pdo->query("SHOW COLUMNS FROM links LIKE 'category'")->fetch();
+  if ($category_column['Type'] !== $category_type) {
+    $pdo->exec("ALTER TABLE links MODIFY category $category_type NOT NULL DEFAULT 'Link'");
+  }
 
   if (!table_has_column($pdo, 'links', 'blog_post_url')) {
     $pdo->exec("ALTER TABLE links ADD COLUMN blog_post_url VARCHAR(2048) DEFAULT NULL AFTER patreon_post_url");
