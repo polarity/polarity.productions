@@ -25,7 +25,7 @@ function copy (repo, target, allow) {
   }
 }
 if (process.argv.includes('--all')) {
-  for (const name of ['meq', 'glue', 'recorder', 'res', 'sc', 'md']) {
+  for (const name of ['spectrata', 'meq', 'glue', 'recorder', 'res', 'sc', 'md']) {
     copy('webpage.polarity-' + (name === 'sc' ? 'sc-dark' : name), 'polarity-' + name,
       /^(assets|downloads|favicon|screenshot\.jpg|[\w-]+\.html)$/)
   }
