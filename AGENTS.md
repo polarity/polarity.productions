@@ -81,6 +81,12 @@ The app is self-contained under `dispenser/`, with application logic in `dispens
 
 Keep that file stable when making targeted fixes. It is long, but it currently acts as the operational console for the project.
 
+### Dispenser catalog entries
+
+- Before saving any new entry, including imports, set **Content Date** (new_link_date) to the actual publication date in YYYY-MM-DD format and **Tags** (new_link_tags) to relevant, comma-separated keywords. Reuse existing tags where possible. If the date is unclear, confirm it with Robert.
+- Follow Robert’s Spectrata example (#387). The Plugin entry uses 2026-12-24 and the single tag compressor. Choose the date and tags for each item individually.
+- Reopen the saved entry in the admin editor and verify both fields before reporting completion. Preserve existing dates and tags when editing unless asked to change them.
+
 ## Build and local setup
 
 Follow [README.md](README.md) for the unified website. The root index.html is historical.
