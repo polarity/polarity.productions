@@ -17,25 +17,8 @@ const SOURCES = [
   { name: 'spectrogram', source: path.join(GITHUB_ROOT, 'app.spectrogram'), target: 'spectrogram' },
   { name: 'spectrum', source: path.join(GITHUB_ROOT, 'app.spectrum.analyzer'), target: 'spectrum' },
   { name: 'vectorscope', source: path.join(GITHUB_ROOT, 'app.vectorscope'), target: 'vectorscope' },
-  { name: 'dispenser', source: path.join(GITHUB_ROOT, 'app.dispenser', 'dispenser'), target: 'dispenser' }
+  { name: 'dispenser', source: path.join(ROOT, 'dispenser'), target: 'dispenser' }
 ]
-
-const ROOT_EXCLUDES = new Set([
-  '.buildt',
-  '.git',
-  '.github',
-  '.vscode',
-  'docs',
-  'node_modules',
-  'public',
-  'scripts',
-  '.gitignore',
-  'package.json',
-  'package-lock.json',
-  'sftp-config.example.json',
-  'uberspace-config.example.json',
-  'README.md'
-])
 
 const COMMON_EXCLUDES = new Set([
   '.buildt',
@@ -78,7 +61,7 @@ function shouldSkip (sourceName, relativePath, entry) {
   const rel = normalizeRelativePath(relativePath)
   const top = rel.split('/')[0]
 
-  if (sourceName === 'root' && ROOT_EXCLUDES.has(top)) return true
+  if (sourceName === 'root' && !['index.html', 'assets'].includes(top)) return true
   if (sourceName !== 'root' && COMMON_EXCLUDES.has(top)) return true
 
   if (sourceName === 'dispenser') {

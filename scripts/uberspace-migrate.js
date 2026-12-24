@@ -13,7 +13,7 @@ const BUILD_DIR = path.join(ROOT, '.buildt')
 const CONFIG_PATH = path.join(BUILD_DIR, 'uberspace-config.json')
 const SFTP_CONFIG_PATH = path.join(BUILD_DIR, 'sftp-config.json')
 const DEFAULT_SQL_EXPORT = path.join(BUILD_DIR, 'dispenser-db-export.sql')
-const DISPENSER_ROOT = path.join(GITHUB_ROOT, 'app.dispenser', 'dispenser')
+const DISPENSER_ROOT = path.join(ROOT, 'dispenser')
 const DISPENSER_CONFIG_PATH = path.join(DISPENSER_ROOT, 'config.php')
 const DISPENSER_UPLOADS_PATH = path.join(DISPENSER_ROOT, 'uploads')
 

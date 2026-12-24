@@ -1,80 +1,37 @@
 # Polarity Productions
 
-A single, static HTML landing page for Polarity Productions—a personal production hub for music, tools, tutorials, and experiments. This site serves as a curated feature overview of the creator's work.
+The public homepage and Dispenser share one PHP catalog. The production build targets Hetzner.
 
-## Overview
+| Task | Start here |
+| --- | --- |
+| Homepage and navigation | [Root entry](scripts/home.php), [catalog](dispenser/index.php), [header](dispenser/lib/src/catalog_header.php) |
+| Login, downloads and Bandcamp codes | [Application guide](docs/DISPENSER.md), [admin](dispenser/admin/index.php) |
+| Shortlinks and troubleshooting | [Shortlinks](docs/SHORTLINK-INTEGRATION.md), [development notes](docs/DEV-NOTES.md) |
+| Build | [Hetzner assembly](scripts/assemble-hetzner.js) |
+| Historical hosting | [Uberspace migration](docs/UBERSPACE-MIGRATION.md) |
 
-This project is designed to be a "digital workshop"—practical, authentic, and creator-driven. It is not a complete archive but a highlight reel of:
-- Music production & releases
-- Bitwig Studio tutorials & tools
-- Presets, samples, and assets
-- Experimental web tools
-- Written content
+## Build and check
 
-## Tech Stack
+Run `npm ci` and `npm test` with Node.js and PHP 8. Run `npm run assemble` to create
+`.buildt/hetzner/www/` from this checkout. Move any existing build aside first.
+The optional `npm run assemble:all` also needs the sibling plugin and browser tool repositories.
 
-- **Core**: HTML5, Vanilla CSS, Vanilla JavaScript
-- **Frameworks**: None (No React, Vue, Bootstrap, etc.)
-- **Rendering**: Static HTML
-- **Styling**: CSS Variables for theming, Mobile-First, Dark Mode friendly
+The build installs scripts/home.php as index.php and creates dispenser/home.enabled
+to forward the old catalog entry to the homepage. Keep /dispenser/ for detail pages,
+assets, callbacks and admin. Existing catalog records use dispenser/assets/legacy/.
 
-## Project Structure
+For a local test, copy dispenser/config.sample.php to the built dispenser/config.php
+and configure a disposable local database and local OAuth URLs. PHP applies schema
+changes at startup. Run `php -S 127.0.0.1:8000 -t .buildt/hetzner/www` in a visible
+terminal. Apache rewrite rules require separate testing.
 
-```
-/
-├── index.html          # Main entry point
-├── assets/
-│   ├── css/
-│   │   └── style.css   # Main stylesheet
-│   ├── js/
-│   │   └── script.js   # Interaction logic
-│   └── images/         # Static assets
-└── .github/            # Project instructions and guidelines
-```
+## Deployment boundaries
 
-## Features
+Only publish built files. Preserve server-side dispenser/config.php, private configuration
+above the web root, uploads and all other subsites. Never mirror-delete the destination.
+The repository root contains private local state. Migration backups live under
+`.buildt/migration-hetzner/` outside Git. Verify original.tar and snapshot.sql against
+backup.sha256 before recovery. Migration reports describe paths at cutover time.
 
-1. **Hero Section**: Introduction and primary links (YouTube, Blog, Dispenser, Bandcamp, Patreon).
-2. **Featured Sections**: Grouped by theme (Tutorials, Music, Presets, Tools, Writing).
-3. **Minimal Footer**: Essential links.
-
-## Development
-
-This is a static site with no build step.
-
-1. Clone the repository.
-2. Open `index.html` in your browser or serve with a simple static server (e.g., `python -m http.server`, `php -S localhost:8000`, or VS Code Live Server).
-
-## Deployment
-
-Normal deploys from this repo manage only the main landing page:
-
-```powershell
-npm run deploy:sftp:dry-run
-npm run deploy:sftp
-```
-
-That stages and uploads only `index.html` and `assets/**` using a root-only SFTP manifest. It will not delete or overwrite `/dispenser/`, `/spectrogram/`, `/spectrum/`, `/vectorscope/`, `/polarity-res/`, `/polarity-md/`, or `/polarity-sc/`.
-
-The full multi-site deploy is kept only for migration/recovery:
-
-```powershell
-npm run deploy:sftp:all:dry-run
-npm run deploy:sftp:all
-```
-
-## Design Guidelines
-
-- **Visuals**: Minimal layout, strong typography, "workshop" feel.
-- **Tone**: Personal, calm, confident, practical.
-- **Accessibility**: Semantic HTML, ARIA roles, keyboard navigation.
-
-## Author
-
-**Polarity**
-- [YouTube](https://www.youtube.com/@PolarityMusic)
-- [Blog](https://polarity.me)
-- [Patreon](https://www.patreon.com/polarity_music)
-
----
-*Built in public. Things evolve.*
+The old index.html, legacy:* commands and Uberspace scripts are historical.
+Do not use them to deploy the current site or repeat the one-time homepage import.

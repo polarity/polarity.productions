@@ -2,14 +2,15 @@
   "name": "polarity-productions",
   "version": "1.0.0",
   "private": true,
-  "description": "Static Polarity Productions hub and Uberspace deployment tooling.",
+  "description": "Polarity Productions catalog, downloads and Bandcamp codes",
   "scripts": {
-    "assemble": "node scripts/assemble-site.js",
-    "assemble:all": "node scripts/assemble-site.js --all",
-    "deploy:sftp": "npm run assemble && node scripts/deploy-sftp.js",
-    "deploy:sftp:dry-run": "npm run assemble && node scripts/deploy-sftp.js --dry-run",
-    "deploy:sftp:all": "npm run assemble:all && node scripts/deploy-sftp.js --all",
-    "deploy:sftp:all:dry-run": "npm run assemble:all && node scripts/deploy-sftp.js --all --dry-run",
+    "assemble:hetzner": "node scripts/assemble-hetzner.js",
+    "legacy:assemble": "node scripts/assemble-site.js",
+    "legacy:assemble:all": "node scripts/assemble-site.js --all",
+    "legacy:deploy:sftp": "npm run legacy:assemble && node scripts/deploy-sftp.js",
+    "legacy:deploy:sftp:dry-run": "npm run legacy:assemble && node scripts/deploy-sftp.js --dry-run",
+    "legacy:deploy:sftp:all": "npm run legacy:assemble:all && node scripts/deploy-sftp.js --all",
+    "legacy:deploy:sftp:all:dry-run": "npm run legacy:assemble:all && node scripts/deploy-sftp.js --all --dry-run",
     "uberspace:check": "node scripts/uberspace-migrate.js check",
     "uberspace:setup": "node scripts/uberspace-migrate.js setup",
     "uberspace:dispenser:config": "node scripts/uberspace-migrate.js dispenser:config",
@@ -18,7 +19,10 @@
     "uberspace:db:import": "node scripts/uberspace-migrate.js db:import",
     "uberspace:db:counts": "node scripts/uberspace-migrate.js db:counts",
     "uberspace:permissions": "node scripts/uberspace-migrate.js permissions",
-    "uberspace:validate": "node scripts/validate-uberspace.js"
+    "uberspace:validate": "node scripts/validate-uberspace.js",
+    "assemble": "node scripts/assemble-hetzner.js",
+    "assemble:all": "node scripts/assemble-hetzner.js --all",
+    "test": "php scripts/verify-video-access.php"
   },
   "dependencies": {
     "ssh2": "^1.17.0"

@@ -78,7 +78,7 @@ This creates `public/` with:
 - `/spectrogram/` from `F:\GitHub\app.spectrogram`
 - `/spectrum/` from `F:\GitHub\app.spectrum.analyzer`
 - `/vectorscope/` from `F:\GitHub\app.vectorscope`
-- `/dispenser/` from `F:\GitHub\app.dispenser\dispenser`
+- `/dispenser/` from `F:\GitHub\polarity.productions\dispenser`
 
 Excluded from deploy: repo metadata, `node_modules`, local configs, Dispenser `config.php`, Dispenser `config.sample.php`, and Dispenser `uploads/`.
 
@@ -133,7 +133,7 @@ npm run uberspace:db:export
 If the local config is somewhere else:
 
 ```powershell
-$env:DISPENSER_CONFIG_PATH = 'F:\GitHub\app.dispenser\dispenser\config.php'
+$env:DISPENSER_CONFIG_PATH = 'F:\GitHub\polarity.productions\dispenser\config.php'
 npm run uberspace:db:export
 ```
 

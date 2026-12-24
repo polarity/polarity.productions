@@ -1,5 +1,5 @@
 ---
-applyTo: '**'
+applyTo: 'index.html'
 ---
 1. Create a clear hero section
    - Include the name “Polarity Productions”

@@ -1,5 +1,5 @@
 ---
-applyTo: '**'
+applyTo: 'index.html'
 ---
 Code Guidelines:
 - dont use any frameworks

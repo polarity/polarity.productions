@@ -1,5 +1,5 @@
 ---
-applyTo: '**'
+applyTo: 'index.html'
 ---
 
 Design guidelines:

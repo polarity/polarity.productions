@@ -1,5 +1,5 @@
 ---
-applyTo: '**'
+applyTo: 'index.html'
 ---
 You are building a single, static HTML landing page for polarity.productions.
 

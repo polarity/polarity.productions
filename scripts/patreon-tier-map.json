@@ -1,0 +1,10 @@
+{
+  "_instructions": "Map Patreon tier IDs from posts.csv to dispenser tier names: Free, Basic Support, Polarity Squad, Premium, Gold, or Gold Club. Leave blank to review/skip that tier.",
+  "10391501": "Basic Support",
+  "7238868": "Coaching 2h",
+  "7238866": "Coaching 1h",
+  "3027756": "Premium",
+  "3027838": "Basic Support",
+  "2130509": "Polarity Squad",
+  "5802845": "Gold"
+}

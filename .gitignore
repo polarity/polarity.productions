@@ -4,3 +4,18 @@ public/
 
 .DS_Store
 Thumbs.db
+
+# Local application state
+dispenser/config.php
+dispenser/__config.php
+dispenser/uploads/*
+!dispenser/uploads/link-images/
+dispenser/uploads/link-images/*
+!dispenser/uploads/link-images/.gitkeep
+sftp-config.json
+.sftp-manifest.json
+scripts/*.csv
+local-inventory/
+__pycache__/
+.env
+.env.*

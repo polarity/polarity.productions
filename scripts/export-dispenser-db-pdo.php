@@ -2,7 +2,7 @@
 <?php
 
 $repoRoot = dirname(__DIR__);
-$defaultConfigPath = dirname($repoRoot) . '/app.dispenser/dispenser/config.php';
+$defaultConfigPath = $repoRoot . '/dispenser/config.php';
 $configPath = getenv('DISPENSER_CONFIG_PATH') ?: $defaultConfigPath;
 $outputPath = $argv[1] ?? ($repoRoot . '/.buildt/dispenser-db-export.sql');
 
